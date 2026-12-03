@@ -66,15 +66,15 @@ jobs:
         run: uv run python scripts/check_readme_drift.py
 
       - name: Run Python tests with coverage
-        # Threshold is set to 55% — slightly below the current 58%
-        # baseline so we catch regressions without forcing a coverage
-        # push every PR. Bump as the suite grows.
+        # Measured 69% (branch coverage on) on 2026-12-03. The gate sits a
+        # few points below so an ordinary PR passes and a change that
+        # lands a large untested module does not.
         run: |
           uv run pytest tests/ \
             --cov=src/autonoma \
             --cov-report=term-missing:skip-covered \
             --cov-report=xml:coverage.xml \
-            --cov-fail-under=55 \
+            --cov-fail-under=65 \
             -v
 
       - name: Eval harness dry run

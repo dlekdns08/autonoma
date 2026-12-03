@@ -40,8 +40,8 @@ test:  ## Full pytest with coverage report.
 test-fast:  ## Pytest without coverage (~30% faster).
 	uv run pytest tests/ --no-cov -q
 
-test-cov:  ## Coverage with the CI gate (--cov-fail-under=55).
-	uv run pytest tests/ --cov=src/autonoma --cov-report=term --cov-fail-under=55
+test-cov:  ## Coverage with the CI gate (--cov-fail-under=65).
+	uv run pytest tests/ --cov=src/autonoma --cov-report=term --cov-fail-under=65
 
 eval-dry:  ## Eval harness with the stub model (no cost); fails if a run crashes.
 	uv run python -m autonoma.eval --dry-run --fail-on-crash
