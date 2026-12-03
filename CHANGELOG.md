@@ -53,6 +53,9 @@ captures work in flight.
   `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
 
 ### Added
+- `docs/architecture.md`: the path of a run, a module map, what state
+  survives a restart, and the conventions for events, settings,
+  migrations and ignored exceptions.
 - Resumable runs. Every run is registered in a new `swarm_runs` table
   (migration 020) under a durable run id and its project state is saved
   at each round boundary. Runs left `running` by a dead process are

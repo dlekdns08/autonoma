@@ -145,20 +145,27 @@ AUTONOMA_GESTURE_MOTION_URL=http://<gpu-host>:8090/generate
 
 ## 아키텍처
 
+실행 하나가 이 구성 요소들을 어떻게 거치는지, 재시작 후 무엇이 남는지,
+서버와 프론트를 맞추는 규칙은 [`docs/architecture.md`](./docs/architecture.md)에
+있습니다. WebSocket 이벤트 목록은 [`docs/events.md`](./docs/events.md)입니다.
+
 ```
 src/autonoma/
 ├── cli.py              # Click CLI — build / interactive / demo
-├── api.py              # 웹 UI용 FastAPI + WebSocket 브리지
+├── api.py              # FastAPI 앱 + /api/ws 엔드포인트 (보조 모듈은 _api_*.py)
+├── events.py           # 브라우저로 전달되는 이벤트 목록 (TS 타입의 원본)
+├── runs_store.py       # 영속 실행 등록부: 재시작 후 이어하기
 ├── config.py           # pydantic-settings 설정 (AUTONOMA_* 환경변수)
 ├── event_bus.py        # 와일드카드 구독을 지원하는 비동기 pub/sub
 ├── models.py           # 핵심 데이터 모델 (Persona, Task, Message...)
-├── world.py            # Mood enum, 방 배치, 월드 상태
+├── world/              # Mood, 기억, 관계, 퀘스트, 보스 등 (주제별 모듈)
 ├── llm.py              # 프로바이더 추상화 (Anthropic / OpenAI / vLLM)
 ├── tts.py, tts_worker.py
 ├── agents/
 │   ├── base.py         # AutonomousAgent — 관찰→결정→실행 루프
 │   ├── director.py     # 목표 분해, 전문 에이전트 소환
-│   └── swarm.py        # 생명주기, 라우팅, 포춘쿠키, 관계망
+│   ├── swarm.py        # 생명주기, 라운드 루프, 소환, 라우팅, 복원
+│   └── swarm_world.py  # 월드 시뮬레이션 믹스인 (무드, 길드, 보스, 퀘스트)
 ├── tui/                # Rich 기반 애니메이션 대시보드
 ├── engine/             # swarm + TUI + workspace 통합 러너
 ├── db/                 # SQLite 영속 캐릭터 레지스트리
@@ -178,7 +185,7 @@ web/src/
 │   │   └── vrmCredits.ts       # 카탈로그의 타입 API
 │   └── stage/                  # 배경, 파티클, 미니맵
 └── hooks/
-    ├── useSwarm.ts             # WebSocket 상태 머신
+    ├── useSwarm.ts             # WebSocket 연결, 인증, 토스트 (상태 전이: lib/swarmReducer.ts)
     └── useAgentVoice.ts        # 에이전트별 TTS 재생 + 립싱크 진폭
 ```
 
