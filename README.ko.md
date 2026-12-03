@@ -185,6 +185,9 @@ web/src/
 ## 설정
 
 환경변수 (`AUTONOMA_*` 접두사) 또는 실행 디렉터리의 `.env` 파일에서 로드됩니다.
+전체 설정 목록(그룹별, 기본값 포함)은 `config.py`에서 생성한
+[`docs/configuration.md`](./docs/configuration.md)에 있습니다. 어떤 설정과도
+일치하지 않는 `AUTONOMA_*` 변수는 무시되며 시작 로그에 경고로 표시됩니다.
 자주 쓰는 것들:
 
 | 변수 | 용도 | 기본값 |

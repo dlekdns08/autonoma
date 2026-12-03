@@ -186,7 +186,10 @@ web/src/
 ## Configuration
 
 Settings are loaded from environment variables (`AUTONOMA_*` prefix) or a
-`.env` file next to the process. The most common ones:
+`.env` file next to the process. Every setting, grouped, with its
+default: [`docs/configuration.md`](./docs/configuration.md) (generated
+from `config.py`). An `AUTONOMA_*` variable that matches no setting is
+ignored and named in a startup warning. The most common ones:
 
 | Variable | Purpose | Default |
 | --- | --- | --- |

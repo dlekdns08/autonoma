@@ -254,6 +254,11 @@ class Settings(BaseSettings):
     #   keeps the UI flowing while the model isn't available.
     tts_provider: Literal["omnivoice", "omnivoice-mlx", "vibevoice", "none"] = "none"
 
+    # Hugging Face repo for the torch OmniVoice backend. The Docker
+    # image pre-downloads this id at build time, so changing it at
+    # runtime means a download on first use.
+    omnivoice_model_id: str = "k2-fsa/OmniVoice"
+
     # ── OmniVoice-MLX-specific knobs ──
     # Override the model id for the MLX variant. Empty → falls back
     # to ``mlx-community/OmniVoice-bf16`` declared in
@@ -267,6 +272,10 @@ class Settings(BaseSettings):
     # variant is NOT a drop-in replacement — see the long comment in
     # tts_vibevoice for why; pick a Realtime/streaming fork instead.
     vibevoice_model_id: str = ""
+    # Pin the Hugging Face revision (commit / tag) of the VibeVoice
+    # model for reproducible deploys. Empty → latest. The bare
+    # ``VIBEVOICE_REVISION`` variable is still honoured.
+    vibevoice_revision: str = ""
     # Output sample rate VibeVoice produces. The 1.5B model emits
     # 24 kHz mono; if you swap to a variant with a different rate,
     # set this so the WAV header matches.
@@ -541,6 +550,8 @@ class Settings(BaseSettings):
             self.anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         if not self.openai_api_key:
             self.openai_api_key = os.environ.get("OPENAI_API_KEY", "")
+        if not self.vibevoice_revision:
+            self.vibevoice_revision = os.environ.get("VIBEVOICE_REVISION", "")
         # Resolve workspace paths to absolute so they don't drift with CWD
         # changes (uvicorn --reload, scheduled tasks, tests using chdir).
         self.output_dir = self.output_dir.expanduser().resolve()

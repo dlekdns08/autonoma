@@ -22,6 +22,10 @@ captures work in flight.
   of writing (and passing) missing ones. `README.ko.md` regains the
   2026-05 feature-pack section it was missing.
 
+### Removed
+- `.env.example` no longer documents `AUTONOMA_COORDINATOR_URL` and
+  `AUTONOMA_PERSISTENT_AGENT_IDENTITIES`; nothing ever read them.
+
 ### Fixed
 - A slow or stalled WebSocket viewer no longer stalls the swarm: every
   connection has a bounded outbox drained by its own writer task, and a
@@ -30,6 +34,12 @@ captures work in flight.
   `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
 
 ### Added
+- `docs/configuration.md`: generated reference of every setting, grouped
+  by the sections in `config.py` (`scripts/gen_config_docs.py`, checked
+  by the test suite). At startup the API lists the enabled switches and
+  warns about `AUTONOMA_*` variables that match no setting.
+- Settings `omnivoice_model_id` and `vibevoice_revision` replace direct
+  environment reads in the TTS backends.
 - Tag-driven releases: `release.yml` publishes a GitHub release from the
   matching changelog section after `scripts/release_notes.py` verifies
   the tag against `pyproject.toml` (`docs/releasing.md`).

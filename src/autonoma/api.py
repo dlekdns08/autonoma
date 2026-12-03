@@ -29,9 +29,11 @@ import hmac
 import itertools
 import json
 import logging
+import os
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from fastapi import (
@@ -1209,6 +1211,19 @@ def _log_startup_summary() -> None:
         "on" if settings.inspire_enabled else "off",
         settings.memoir_compact_every_rounds or "off",
     )
+    from autonoma.config_meta import enabled_features, unknown_env_names
+
+    logger.info("[startup] enabled switches: %s", ", ".join(enabled_features(settings)) or "none")
+    unknown = unknown_env_names(os.environ, Path(".env"))
+    if unknown:
+        # ``Settings`` ignores extras, so a misspelt flag is otherwise
+        # dropped silently and the feature just stays at its default.
+        logger.warning(
+            "[startup] %d AUTONOMA_* variable(s) match no setting and are ignored: %s "
+            "(see docs/configuration.md)",
+            len(unknown),
+            ", ".join(unknown),
+        )
 
 
 async def _warmup_omnivoice() -> None:
