@@ -27,6 +27,15 @@ captures work in flight.
   `AUTONOMA_PERSISTENT_AGENT_IDENTITIES`; nothing ever read them.
 
 ### Fixed
+- Eleven events the frontend already handled were emitted on the bus but
+  never forwarded to browsers, so their toasts and counters never fired:
+  `sandbox.run_started/finished`, `director.plan_failed`,
+  `director.stall_escalated`, `director.review_auto_approved`,
+  `message.sent`, `workspace.complete`, `achievement.earned`,
+  `achievement.tier_complete`, `quest.proposed`, `quest.activated`. The
+  achievement ticker listened for a server-only event and now uses
+  `achievement.earned`. `quest.*` events raised from REST routes go to
+  their session's room instead of a site-wide broadcast.
 - A slow or stalled WebSocket viewer no longer stalls the swarm: every
   connection has a bounded outbox drained by its own writer task, and a
   client that overflows it or blocks a send past the timeout is closed
@@ -34,6 +43,11 @@ captures work in flight.
   `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
 
 ### Added
+- `autonoma.events` is the single list of events a browser can receive;
+  `scripts/gen_event_types.py` generates `web/src/lib/generated/events.ts`
+  (`ServerEventName`, `ServerEventPayloads`) and `docs/events.md` from it,
+  and the WebSocket message handler is typed with the union. The server
+  answers the client's `ping` with `pong`.
 - `docs/configuration.md`: generated reference of every setting, grouped
   by the sections in `config.py` (`scripts/gen_config_docs.py`, checked
   by the test suite). At startup the API lists the enabled switches and

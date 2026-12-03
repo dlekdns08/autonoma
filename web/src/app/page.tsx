@@ -419,7 +419,10 @@ function Dashboard() {
       if (entry.id <= lastSeenEventIdRef.current) continue;
       if (entry.id > highest) highest = entry.id;
 
-      if (entry.event === "character.achievement_earned") {
+      // ``achievement.earned`` carries agent + title. The handler used to
+      // wait for ``character.achievement_earned``, which is a server-side
+      // persistence event (uuid + id only) and is not sent to browsers.
+      if (entry.event === "achievement.earned") {
         const d = entry.data;
         const characterName =
           (d.character_name as string | undefined) ??

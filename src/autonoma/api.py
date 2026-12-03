@@ -63,6 +63,7 @@ from autonoma.db.users import (
 )
 from autonoma.errors import install_exception_counter, reap
 from autonoma.event_bus import bus
+from autonoma.events import BUS_FORWARDED, ROUTE_BY_PAYLOAD_SESSION
 from autonoma.harness.policy import HarnessPolicyContent, default_policy_content
 from autonoma.llm import LLMConfig
 
@@ -482,115 +483,10 @@ from autonoma._api_ws import (  # noqa: F401 — re-exported for callers
 
 # ── Event Bridge: bus → WebSocket ─────────────────────────────────────────
 
-FORWARDED_EVENTS = [
-    "swarm.initializing",
-    "swarm.ready",
-    "swarm.started",
-    "swarm.round",
-    "swarm.finished",
-    "session.metadata",
-    "session.checkpoint",
-    "agent.speech",
-    "agent.speech_token",
-    "agent.speech_audio_start",
-    "agent.speech_audio_chunk",
-    "agent.speech_audio_end",
-    "agent.speech_audio_dropped",
-    "agent.emote",
-    "agent.state",
-    "agent.mood",
-    "agent.spawned",
-    "agent.spawn_failed",
-    "agent.error",
-    # 2026-10: refusals, delegated-session tool calls, and deep-work
-    # lifecycle (see agents/base.py, agents/deepwork.py).
-    "agent.refusal",
-    "agent.tool_use",
-    "agent.progress",
-    "agent.compacted",
-    "deepwork.started",
-    "deepwork.finished",
-    "deepwork.cancelled",
-    "deepwork.subagent_started",
-    "deepwork.subagent_finished",
-    "director.intervention",
-    "swarm.cost",
-    "dream.started",
-    "dream.finished",
-    "managed.webhook",
-    "gesture.generated",
-    "gesture.retired",
-    "agent.level_up",
-    "agent.dream",
-    "file.created",
-    "task.assigned",
-    "task.started",
-    "task.completed",
-    "help.requested",
-    "review.started",
-    "director.plan_ready",
-    "project.completed",
-    "world.event",
-    "world.clock",
-    "guild.formed",
-    "campfire.complete",
-    "fortune.given",
-    "fortune.fulfilled",
-    "fortune.pickup",
-    "boss.appeared",
-    "boss.defeated",
-    "boss.damage",
-    "boss.escaped",
-    "ghost.appears",
-    "quest.expired",
-    "relationship.update",
-    "letter.sent",
-    "trade.completed",
-    "quest.completed",
-    "quest.assigned",
-    "human.feedback",
-    "swarm.diagnostic",
-    # Multi-viewer (Phase 4)
-    "viewer.chat",
-    "viewer.cheer",
-    "room.viewers",
-    # Spectator → Director advisory hints. Fanned out so every viewer
-    # sees other viewers' submissions land (read-only — only the Director
-    # reads the buffered text into its prompt; the broadcast is purely
-    # presentational).
-    "director.hint",
-    # Debate Arena (Feature 20)
-    "debate.started",
-    "debate.resolved",
-    # Mocap — global character binding changes (broadcast site-wide).
-    "mocap.bindings.updated",
-    # Mocap — admin-fired manual trigger. Viewers listen and briefly
-    # play the bound clip on top of the normal mood/state/emote chain.
-    "mocap.trigger.fired",
-    # Mocap — clip library mutations (create/rename/delete). Broadcast
-    # site-wide so other clients can invalidate their client-side
-    # ``clipCache`` before the 5-minute TTL expires.
-    "mocap.clips.updated",
-    # Voice — global character voice-binding changes (broadcast site-wide).
-    "voice.bindings.updated",
-    # Live viewer reactions (one-tap emoji bursts). Broadcast to every
-    # viewer in the originating room so the floating-emoji animation
-    # plays for everyone, not just the sender.
-    "live.reaction",
-    # Multi-character podcast (Wave C). Same broadcast model as the
-    # swarm's agent.speech_audio_* events — the /podcast page subscribes
-    # to these to render captions + drive playback.
-    "podcast.started",
-    "podcast.line_started",
-    "podcast.line_audio_start",
-    "podcast.line_audio_chunk",
-    "podcast.line_audio_end",
-    "podcast.line_failed",
-    "podcast.user_input",
-    "podcast.paused",
-    "podcast.resumed",
-    "podcast.ended",
-]
+# The list of bus events that reach browsers lives in ``autonoma.events``
+# together with the events the endpoint sends itself; the TypeScript
+# union the frontend compiles against is generated from it.
+FORWARDED_EVENTS = list(BUS_FORWARDED)
 
 
 def _make_handler(event_type: str):
@@ -604,6 +500,16 @@ def _make_handler(event_type: str):
 
     async def handler(**kwargs: Any) -> None:
         sid = _current_session_id.get()
+        if sid is None and event_type in ROUTE_BY_PAYLOAD_SESSION:
+            # Emitted from an HTTP route on behalf of one session: deliver
+            # to that session's room, and to nobody if it is gone. These
+            # must never fall through to the site-wide broadcast below.
+            try:
+                sid = int(kwargs.get("session_id"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return
+            if sid not in _sessions:
+                return
         if sid is None:
             # Emitted outside a swarm task (CLI/TUI/tests). Preserve the old
             # broadcast semantics for backward compatibility.
@@ -1845,6 +1751,11 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     )
 
             # ── get_snapshot ──────────────────────────────────────────
+            elif cmd == "ping":
+                # Client heartbeat (every 30 s); the reply lets it tell a
+                # live socket from a half-open one.
+                await manager.send_to_ws(ws, "pong", {})
+
             elif cmd == "get_snapshot":
                 snap = await _get_snapshot_coalesced(session.session_id)
                 await manager.send_to_ws(ws, "snapshot", snap)

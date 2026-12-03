@@ -16,6 +16,7 @@ import type {
   UserCredentials,
 } from "@/lib/types";
 import type { ToastItem } from "@/components/Toast";
+import type { ServerMessage } from "@/lib/generated/events";
 import { createToastId } from "@/components/Toast";
 import { useAgentVoice } from "@/hooks/useAgentVoice";
 import { useSfx } from "@/hooks/useSfx";
@@ -355,7 +356,10 @@ export function useSwarm() {
   const handleMessage = useCallback(
     (raw: string) => {
       try {
-        const msg = JSON.parse(raw) as { event: string; data: Record<string, unknown> };
+        // Typed with the generated union: comparing ``event`` against a
+        // name the server cannot send is a compile error, so a handler
+        // can no longer wait forever for an event that is never forwarded.
+        const msg = JSON.parse(raw) as ServerMessage;
         const { event, data } = msg;
 
         // Audio events drive lip-sync only — they're hot-path and would
@@ -707,7 +711,7 @@ export function useSwarm() {
         }
 
         // ── Checkpoint events (Feature 4) ───────────────────────────
-        if (event === "session.checkpoint" || event === "checkpoint.saved") {
+        if (event === "session.checkpoint") {
           const round = (data.round as number) ?? 0;
           const id =
             (data.checkpoint_id as string | undefined) ??
