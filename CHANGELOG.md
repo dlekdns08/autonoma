@@ -11,6 +11,11 @@ captures work in flight.
 ## [Unreleased]
 
 ### Changed
+- Frontend: the swarm view's state transitions are a pure function,
+  `reduceSwarmState` (`web/src/lib/swarmReducer.ts`), with unit tests;
+  `useSwarm` keeps the connection, auth, toasts and voice. The speech
+  request that sat inside the state updater (and so ran twice under
+  React StrictMode) now runs once per event.
 - Large modules split without behaviour changes: `autonoma.world` is a
   facade over ten submodules; `api.py` (2,477 → 1,750 lines) delegates
   session state, viewer guardrails, snapshots and startup to `_api_*`
