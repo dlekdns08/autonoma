@@ -160,7 +160,10 @@ skip-magic-trailing-comma = false
 # catch real bugs (unused vars, undefined names, syntax). Bug-bear (B)
 # adds catches for common pitfalls without forcing style rewrites. Add
 # more rule families later once the baseline is clean.
-select = ["E", "F", "B", "I"]
+# S110 / S112 (``except ...: pass`` / ``continue``): an ignored exception
+# must at least be counted — use ``autonoma.errors.swallowed`` or
+# ``contextlib.suppress`` with a specific type.
+select = ["E", "F", "B", "I", "S110", "S112"]
 # - E501 (line too long): cosmetic, formatter's job.
 # - B008 (function call in default arg): FastAPI/typer Depends() pattern.
 # - B904 (raise without from): widespread pattern in this codebase;

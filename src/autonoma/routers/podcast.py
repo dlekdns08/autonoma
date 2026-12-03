@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from autonoma.auth import User, require_active_user
 from autonoma.config import settings
+from autonoma.errors import reap
 from autonoma.event_bus import bus
 from autonoma.tts import create_tts_client, tts_config_from_settings
 from autonoma.tts_synth import synthesize_streaming
@@ -589,10 +590,7 @@ async def stop_session(
     state.paused_event.clear()
     if state.task and not state.task.done():
         state.task.cancel()
-        try:
-            await state.task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await reap(state.task, logger, "the podcast task")
     state.task = None
     state.status = "ended"
     return _public_view(state)
@@ -679,10 +677,7 @@ async def delete_session(
     state.paused_event.clear()
     if state.task and not state.task.done():
         state.task.cancel()
-        try:
-            await state.task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await reap(state.task, logger, "the podcast task")
     async with _sessions_lock:
         _sessions.pop(session_id, None)
     return {"status": "deleted", "session_id": session_id}

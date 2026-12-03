@@ -15,6 +15,7 @@ from autonoma.agents.director import DirectorAgent
 from autonoma.agents.harness import get_harness
 from autonoma.config import settings
 from autonoma.db.registry import CharacterRegistry
+from autonoma.errors import swallowed
 from autonoma.event_bus import bus
 from autonoma.harness import (  # noqa: F401 — imports trigger @register
     loop_strategies as _loop_strategies,
@@ -1596,8 +1597,8 @@ class AgentSwarm:
                 pattern=pattern,
                 seconds=cooldown_seconds,
             )
-        except Exception:  # pragma: no cover — best-effort announcement
-            pass
+        except Exception as exc:  # pragma: no cover — best-effort announcement
+            swallowed(logger, "agent.cooldown_applied announcement", exc)
 
     def _agent_in_cooldown(self, name: str) -> bool:
         """Return True if this agent should skip its turn this round."""
@@ -1781,10 +1782,7 @@ class AgentSwarm:
         """
         from autonoma.context import current_session_id
 
-        try:
-            sid = current_session_id.get(None)
-        except Exception:
-            sid = None
+        sid = current_session_id.get(None)
         if not sid:
             return
         try:

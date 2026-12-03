@@ -59,11 +59,17 @@ from autonoma.db.users import (
     get_user_by_id,
     get_user_by_username,
 )
+from autonoma.errors import install_exception_counter, reap
 from autonoma.event_bus import bus
 from autonoma.harness.policy import HarnessPolicyContent, default_policy_content
 from autonoma.llm import LLMConfig
 
 logger = logging.getLogger(__name__)
+
+# Count every logged exception under ``autonoma.*`` into
+# ``autonoma_handled_exceptions_total`` so a best-effort path that fails
+# on every round shows up on /metrics instead of only in the log.
+install_exception_counter()
 
 # ── Per-session state ────────────────────────────────────────────────────
 # Each WebSocket connection owns its own swarm/project/task so that
@@ -384,7 +390,7 @@ async def _handle_viewer_command(
         return False, last_command_at
     try:
         agents_map = swarm.agents
-    except Exception:
+    except AttributeError:
         return False, last_command_at
     if target_name not in agents_map:
         return False, last_command_at
@@ -860,10 +866,7 @@ async def _run_swarm(
         if checkpoint_task is not None:
             checkpoint_task.cancel()
         state_checkpoint_task.cancel()
-        try:
-            await state_checkpoint_task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await reap(state_checkpoint_task, logger, "the state checkpoint task")
 
         # Un-register the per-run file.created handler.
         bus.off("file.created", _on_file_created)
@@ -1346,10 +1349,7 @@ async def lifespan(app: FastAPI):
                 logger.exception("[shutdown] highlights stop failed")
         if vmc_task is not None and not vmc_task.done():
             vmc_task.cancel()
-            try:
-                await vmc_task
-            except (asyncio.CancelledError, Exception):
-                pass
+            await reap(vmc_task, logger, "the VMC bridge task")
         # Warmup tasks: cancel and await so the shutdown sequence is
         # actually quiescent — bare ``cancel()`` returns immediately
         # while the underlying HF model download (potentially
@@ -1470,10 +1470,7 @@ async def _cancel_session_task(session: SessionState) -> None:
     """Cancel the session's running swarm task (if any) and await its exit."""
     if session.task is not None and not session.task.done():
         session.task.cancel()
-        try:
-            await session.task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await reap(session.task, logger, "the session swarm task")
     session.task = None
 
 

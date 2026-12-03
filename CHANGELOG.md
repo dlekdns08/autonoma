@@ -11,6 +11,12 @@ captures work in flight.
 ## [Unreleased]
 
 ### Changed
+- Ignored exceptions are counted: a logging handler on `autonoma.*`
+  feeds `autonoma_handled_exceptions_total{module,type,level}` for every
+  record that carries an exception, the handlers that used to `pass` go
+  through `autonoma.errors.swallowed` / `reap`, and ruff `S110`/`S112`
+  reject new silent ones. A sandbox policy that cannot add the data dir
+  to `denyRead` now logs a warning instead of nothing.
 - CI: the README parity check is the structural script and now blocks;
   Playwright runs strict against the committed macOS baselines instead
   of writing (and passing) missing ones. `README.ko.md` regains the

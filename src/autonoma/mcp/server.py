@@ -53,6 +53,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from autonoma.config import settings
+from autonoma.errors import swallowed
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +161,8 @@ def _swarm_snapshot(swarm: Any, project: Any) -> dict[str, Any]:
     cost: dict[str, Any] = {}
     try:
         cost = swarm.cost_summary()
-    except Exception:  # pragma: no cover — stub swarms in tests
+    except Exception as exc:  # pragma: no cover — stub swarms in tests
+        swallowed(logger, "cost summary for an MCP status poll", exc)
         cost = {}
     agents = getattr(swarm, "agents", {}) or {}
     return {

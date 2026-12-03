@@ -22,6 +22,7 @@ from autonoma.agents.deepwork import (
     _snapshot,
 )
 from autonoma.config import settings
+from autonoma.errors import swallowed
 from autonoma.managed import registry
 from autonoma.managed.client import MANAGED_BETA, get_client
 
@@ -219,8 +220,9 @@ class ManagedDeepWorkSession:
                 amount = getattr(lc, "amount", None) if lc is not None else None
                 if amount is not None:
                     cost = float(amount) / 100.0
-            except Exception:
-                pass
+            except Exception as exc:
+                # The run itself succeeded; only its cost goes unreported.
+                swallowed(logger, "managed session cost lookup", exc, level=logging.WARNING)
         summary = (texts[-1].strip() if texts else "") or (error and f"Failed: {error}") or ""
         return DeepWorkResult(
             ok=not error,

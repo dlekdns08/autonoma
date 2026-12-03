@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from autonoma.auth import require_active_user
 from autonoma.db.users import User
+from autonoma.errors import swallowed
 from autonoma.event_bus import bus
 
 logger = logging.getLogger(__name__)
@@ -114,9 +115,10 @@ def _build_card(room: Any) -> dict[str, Any]:
                         "mood": mood_str,
                     }
                 )
-        except Exception:
+        except Exception as exc:
             # Swarm internals racing with us — better an empty preview
             # than a 500 on the directory page.
+            swallowed(logger, "live directory agent preview", exc, level=logging.WARNING)
             agents_preview = []
 
     goal = ""

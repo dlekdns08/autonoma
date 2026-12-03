@@ -35,6 +35,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Callable
 
+from autonoma.errors import swallowed
+
 logger = logging.getLogger(__name__)
 
 
@@ -384,7 +386,8 @@ class AgentMemory:
         # of the heavy embedding stack.
         try:
             from autonoma.memory.embeddings import encode_texts, score_against
-        except Exception:
+        except Exception as exc:
+            swallowed(logger, "embedding import (keyword recall instead)", exc)
             return self.recall(query)
 
         texts = [e.text for e in entries]
