@@ -402,6 +402,12 @@ async def _migration_019_generated_gestures(conn) -> None:
     await conn.run_sync(lambda sync_conn: metadata.create_all(sync_conn, checkfirst=True))
 
 
+async def _migration_020_swarm_runs(conn) -> None:
+    """Create the ``swarm_runs`` table (durable run registry for resume —
+    see ``autonoma.runs_store``). Brand-new table, ``create_all`` pattern."""
+    await conn.run_sync(lambda sync_conn: metadata.create_all(sync_conn, checkfirst=True))
+
+
 MIGRATIONS: list[Migration] = [
     (1, _migration_001_baseline),
     (2, _migration_002_users),
@@ -422,6 +428,7 @@ MIGRATIONS: list[Migration] = [
     (17, _migration_017_viewer_drafts),
     (18, _migration_018_character_run_xp),
     (19, _migration_019_generated_gestures),
+    (20, _migration_020_swarm_runs),
 ]
 
 

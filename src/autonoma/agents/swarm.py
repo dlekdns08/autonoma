@@ -192,10 +192,84 @@ class AgentSwarm(WorldMechanicsMixin):
             task_count=len(tasks),
         )
 
-    async def run(self, project: ProjectState, max_rounds: int = 30) -> ProjectState:
-        """Run the swarm's think-act loop until project is complete."""
+    async def restore(self, project: ProjectState, round_number: int = 0) -> dict[str, int]:
+        """Set the swarm up from a saved ``ProjectState`` instead of planning.
+
+        The counterpart of ``initialize`` for resuming a run: the Director
+        does not decompose the goal again. The saved roster is spawned,
+        tasks keep their status, and the caller continues with
+        ``run(project, start_round=round_number)``.
+
+        What a checkpoint does not hold is each agent's working context,
+        so a task that was mid-flight (``assigned`` / ``in_progress``) goes
+        back to ``open`` and is picked up again. Finished tasks, files and
+        tasks waiting for review are kept as they are.
+
+        Returns counts for the ``swarm.resumed`` event.
+        """
+        if not any(a.name == self.director.persona.name for a in project.agents):
+            project.agents.insert(0, self.director.persona)
+        await bus.emit("swarm.initializing", agent_count=len(project.agents))
+
+        for persona in list(project.agents):
+            if persona.name == self.director.persona.name or persona.name in self.agents:
+                continue
+            agent = self.spawn_agent(
+                persona.name,
+                persona.role,
+                list(persona.skills),
+                emoji=persona.emoji,
+                color=persona.color,
+            )
+            if agent is None:  # roster larger than today's max_agents
+                continue
+            await bus.emit(
+                "agent.spawned",
+                name=persona.name,
+                role=persona.role,
+                emoji=persona.emoji,
+                requester=self.director.persona.name,
+            )
+
+        requeued = 0
+        for task in project.tasks:
+            if task.status in (TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS):
+                task.status = TaskStatus.OPEN
+                task.assigned_to = None
+                requeued += 1
+        done = sum(1 for t in project.tasks if t.status == TaskStatus.DONE)
+
+        self._round = max(0, int(round_number))
+        await bus.emit(
+            "swarm.ready",
+            agent_count=len(self.agents),
+            task_count=len(project.tasks),
+        )
+        summary = {
+            "from_round": self._round,
+            "tasks_total": len(project.tasks),
+            "tasks_done": done,
+            "tasks_requeued": requeued,
+            "files": len({f.path for f in project.files}),
+        }
+        await bus.emit("swarm.resumed", **summary)
+        logger.info("[Swarm] restored run '%s': %s", project.name, summary)
+        return summary
+
+    async def run(
+        self,
+        project: ProjectState,
+        max_rounds: int = 30,
+        start_round: int = 0,
+    ) -> ProjectState:
+        """Run the swarm's think-act loop until project is complete.
+
+        ``start_round`` continues the round counter of a restored run
+        (see ``restore``); ``max_rounds`` is the cap for the whole run,
+        not for this leg of it.
+        """
         self._running = True
-        self._round = 0
+        self._round = max(0, int(start_round))
 
         model_name = self._llm_config.model if self._llm_config else settings.model
         recorder = start_run(goal=project.description or project.name, model=model_name)

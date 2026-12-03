@@ -1105,3 +1105,36 @@ character_run_xp = Table(
 )
 
 Index("ix_character_run_xp_session", character_run_xp.c.session_id)
+
+
+# ── swarm_runs ────────────────────────────────────────────────────────────
+# Migration 020 — durable registry of swarm runs, the basis for resuming
+# a run after a crash, a restart or a stop.
+#
+# ``session_id`` values are a per-process counter that restarts at 1, so
+# ``session_checkpoint`` rows from before a restart cannot be told apart
+# from the new process's. A run is therefore identified by ``run_id``
+# (uuid hex), and this row carries everything needed to start it again:
+# the goal, the policy selection, the latest ``ProjectState`` and the
+# round it was taken at. API keys are never stored; a resumed run uses
+# the credentials of whoever resumes it.
+swarm_runs = Table(
+    "swarm_runs",
+    metadata,
+    Column("run_id", String(32), primary_key=True),
+    Column("owner_user_id", String(64), nullable=True, index=True),
+    Column("goal", Text, nullable=False, default=""),
+    Column("project_name", String(128), nullable=False, default=""),
+    Column("max_rounds", Integer, nullable=False, default=30),
+    Column("preset_id", String(64), nullable=True),
+    Column("overrides_json", Text, nullable=True),
+    # running | finished | stopped | failed | interrupted | superseded
+    Column("status", String(16), nullable=False, default="running", index=True),
+    Column("round_number", Integer, nullable=False, default=0),
+    Column("state_json", Text, nullable=False, default=""),
+    Column("resumed_from", String(32), nullable=True),
+    Column("short_code", String(12), nullable=False, default=""),
+    Column("session_id", Integer, nullable=False, default=0),
+    Column("created_at", DateTime, nullable=False, server_default=func.current_timestamp()),
+    Column("updated_at", DateTime, nullable=False, server_default=func.current_timestamp()),
+)

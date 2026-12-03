@@ -148,6 +148,8 @@ BUS_FORWARDED: tuple[str, ...] = (
     # is routed by its payload (``ROUTE_BY_PAYLOAD_SESSION``).
     "quest.proposed",
     "quest.activated",
+    # A run continued from saved state (``AgentSwarm.restore``).
+    "swarm.resumed",
 )
 
 # Sent by the endpoint itself (``manager.send_to_ws`` / ``ws.send_text``).

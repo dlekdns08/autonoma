@@ -899,6 +899,19 @@ export function useSwarm() {
           return;
         }
 
+        if (event === "swarm.resumed") {
+          const from = (data.from_round as number) ?? 0;
+          const done = (data.tasks_done as number) ?? 0;
+          const total = (data.tasks_total as number) ?? 0;
+          addToast(
+            "info",
+            "실행 이어가기",
+            `라운드 ${from}부터 재개 · 완료된 태스크 ${done}/${total}`,
+            "↻",
+          );
+          return;
+        }
+
         if (event === "director.plan_failed") {
           const error = (data.error as string) || "Unknown error";
           addToast("info", "Plan Failed", `Director plan failed: ${error}`, "✖");
@@ -1637,6 +1650,16 @@ export function useSwarm() {
     [],
   );
 
+  // Continue an unfinished run from its last saved round (see
+  // ``/api/runs/resumable``). The server answers ``swarm.starting`` like
+  // a normal start, followed by ``swarm.resumed``.
+  const resumeRun = useCallback((runId: string, extraRounds?: number) => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    const payload: Record<string, unknown> = { command: "resume", run_id: runId };
+    if (extraRounds != null) payload.extra_rounds = extraRounds;
+    wsRef.current.send(JSON.stringify(payload));
+  }, []);
+
   const resetSwarm = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ command: "reset" }));
@@ -1760,6 +1783,7 @@ export function useSwarm() {
     sendMessage,
     sendToAgent,
     startSwarm,
+    resumeRun,
     resetSwarm,
     collectCookie,
     authState,

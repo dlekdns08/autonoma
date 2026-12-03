@@ -13,6 +13,7 @@ import EventLog from "@/components/EventLog";
 import BossOverlay from "@/components/BossOverlay";
 import EndScreen from "@/components/EndScreen";
 import IdleScreen from "@/components/IdleScreen";
+import ResumableRuns from "@/components/ResumableRuns";
 import AuthModal from "@/components/AuthModal";
 import ModelSettingsModal from "@/components/ModelSettingsModal";
 import ToastContainer from "@/components/Toast";
@@ -177,7 +178,7 @@ function UserChip({
 function Dashboard() {
   const {
     state, connected, connectionFailed, toasts, dismissToast,
-    sendMessage, sendToAgent, startSwarm, resetSwarm, collectCookie,
+    sendMessage, sendToAgent, startSwarm, resumeRun, resetSwarm, collectCookie,
     authState, authenticate, logout, sessionId,
     emotes, getMouthAmplitude,
     room, chat, sendChat, setDisplayName, joinRoom,
@@ -618,6 +619,11 @@ function Dashboard() {
             onStart={startSwarm}
             lastRunFieldPaths={lastRunFieldPaths}
           />
+          {/* Pinned to the bottom so the idle layout does not move when
+              the list is empty (it renders nothing then). */}
+          <div className="absolute inset-x-0 bottom-6 flex justify-center">
+            <ResumableRuns enabled={connected && !needsAuth} onResume={resumeRun} />
+          </div>
         </main>
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
         {needsAuth && authState.status !== "unknown" && (

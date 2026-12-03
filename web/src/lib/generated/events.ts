@@ -97,6 +97,7 @@ export const SERVER_EVENT_NAMES = [
   "achievement.tier_complete",
   "quest.proposed",
   "quest.activated",
+  "swarm.resumed",
   "auth.status",
   "auth.required",
   "auth.success",
@@ -224,6 +225,7 @@ export interface ServerEventPayloads {
   "achievement.tier_complete": { agent?: unknown; tier?: unknown; tier_achievements?: unknown; };
   "quest.proposed": { quest_id?: unknown; session_id?: unknown; text?: unknown; };
   "quest.activated": { quest_id?: unknown; round_number?: unknown; session_id?: unknown; text?: unknown; votes?: unknown; };
+  "swarm.resumed": Record<string, unknown>;
   "auth.status": Record<string, unknown>;
   "auth.required": { message?: unknown; };
   "auth.success": { is_admin?: unknown; model?: unknown; provider?: unknown; };
@@ -238,7 +240,7 @@ export interface ServerEventPayloads {
   "viewer_overlay": Record<string, unknown>;
   "chat.message": { source?: unknown; target?: unknown; text?: unknown; };
   "director.hint_rejected": { reason?: unknown; retry_in_ms?: unknown; };
-  "swarm.starting": { goal?: unknown; room_code?: unknown; };
+  "swarm.starting": { from_round?: unknown; goal?: unknown; resumed_from?: unknown; room_code?: unknown; };
   "swarm.stopped": Record<string, never>;
   "swarm.reset": Record<string, never>;
   "swarm.error": { error?: unknown; };

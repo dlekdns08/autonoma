@@ -19,6 +19,7 @@ from fastapi import (
 )
 
 from autonoma.auth import (
+    require_active_user,
     require_admin,
 )
 from autonoma.db.users import (
@@ -28,6 +29,31 @@ from autonoma.db.users import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+@router.get("/api/runs/resumable")
+async def list_resumable_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    user: User = Depends(require_active_user),
+) -> dict[str, Any]:
+    """Runs the caller can resume: interrupted by a restart, stopped,
+    failed, or out of rounds, with work left.
+
+    A user sees their own runs; an admin sees everyone's, including runs
+    started without an account. Resume one by sending
+    ``{"command": "resume", "run_id": ...}`` on ``/api/ws``.
+    """
+    from autonoma import runs_store
+
+    is_admin = user.role == "admin"
+    records = await runs_store.list_runs(
+        owner_user_id=user.id,
+        include_all_owners=is_admin,
+        resumable_only=True,
+        limit=limit,
+    )
+    items = [s for s in (r.summary() for r in records) if s["resumable"]]
+    return {"items": items}
 
 
 @router.get("/api/runs")
@@ -185,11 +211,10 @@ async def resume_session(
 ) -> dict[str, Any]:
     """Load the latest checkpoint for ``session_id`` and return its state.
 
-    Full swarm resumption from a checkpoint is not yet implemented
-    (``AgentSwarm`` does not expose ``start_from_checkpoint()``). This
-    endpoint returns the deserialized checkpoint data so the frontend can
-    display it and prompt the user. Resumption itself requires a future
-    ``AgentSwarm.start_from_checkpoint()`` hook — tracked separately.
+    Inspection only. Resuming goes through the durable run registry
+    (``autonoma.runs_store``, ``GET /api/runs/resumable`` and the
+    ``resume`` WebSocket command), because a session id does not survive
+    a process restart.
     """
     from sqlalchemy import select
 
@@ -224,11 +249,12 @@ async def resume_session(
         "round_number": row.round_number,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "state": state.model_dump(mode="json"),
-        "resume_supported": False,
+        # This endpoint only inspects a checkpoint. Session ids restart
+        # with the process, so runs are resumed by their durable run id.
+        "resume_supported": True,
         "resume_note": (
-            "Full resume not yet implemented — "
-            "AgentSwarm.start_from_checkpoint() is pending. "
-            "Use this payload to inspect or re-display the checkpoint state."
+            "List resumable runs with GET /api/runs/resumable and resume one "
+            'by sending {"command": "resume", "run_id": ...} on /api/ws.'
         ),
     }
 

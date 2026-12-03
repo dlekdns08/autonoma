@@ -68,6 +68,9 @@ class SessionState:
     # a legacy admin-password session or a user-provided-API-key session
     # (both only expose the owner's own session_id to their browser).
     owner_user_id: str | None = None
+    # ``swarm_runs.run_id`` of the run this session is executing (or last
+    # executed). None until a run starts, or when the registry write failed.
+    run_id: str | None = None
     # Per-connection brute-force guard for the legacy admin-password
     # auth path. Locks the connection out after too many failures within
     # the window so a hostile client can't enumerate passwords on a
@@ -238,16 +241,24 @@ def _generate_short_code() -> str:
     raise RuntimeError("could not allocate a unique short code")
 
 
-async def _create_room_for(session: SessionState) -> RoomState:
+async def _create_room_for(session: SessionState, preferred_code: str = "") -> RoomState:
     """Create a new room owned by ``session`` and reroute the session
     into it. Returns the room (also stored in ``_rooms``).
+
+    ``preferred_code`` is used as the short code when it is free: a
+    resumed run asks for the code it had before, so share links handed
+    out before a restart keep working.
 
     Holds ``_get_rooms_lock()`` across the short-code allocation and the
     two-map insert so a concurrent disconnect cleanup can't race with the
     room becoming visible — see the comment on ``_rooms_lock``.
     """
     async with _get_rooms_lock():
-        code = _generate_short_code()
+        code = (
+            preferred_code
+            if preferred_code and preferred_code not in _short_codes
+            else _generate_short_code()
+        )
         room = RoomState(
             room_id=session.session_id,
             owner_session_id=session.session_id,

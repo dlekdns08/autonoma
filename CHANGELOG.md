@@ -48,6 +48,16 @@ captures work in flight.
   `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
 
 ### Added
+- Resumable runs. Every run is registered in a new `swarm_runs` table
+  (migration 020) under a durable run id and its project state is saved
+  at each round boundary. Runs left `running` by a dead process are
+  marked `interrupted` at startup; interrupted, stopped, failed and
+  out-of-rounds runs can be continued with the `resume` WebSocket
+  command (`AgentSwarm.restore`: the roster is respawned, finished work
+  kept, in-flight tasks requeued, the round counter continues).
+  `GET /api/runs/resumable` lists them and the idle screen offers an
+  "이어하기" button. A resumed room asks for its previous short code so
+  shared links keep working. API keys are never stored with a run.
 - `autonoma.events` is the single list of events a browser can receive;
   `scripts/gen_event_types.py` generates `web/src/lib/generated/events.ts`
   (`ServerEventName`, `ServerEventPayloads`) and `docs/events.md` from it,

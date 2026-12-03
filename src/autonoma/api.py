@@ -39,6 +39,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 
+from autonoma import runs_store
 from autonoma._api_persist import (  # noqa: F401 — re-exported
     _insert_file_history,
     _record_run_summary,
@@ -59,6 +60,7 @@ from autonoma.event_bus import bus
 from autonoma.events import BUS_FORWARDED, ROUTE_BY_PAYLOAD_SESSION
 from autonoma.harness.policy import HarnessPolicyContent, default_policy_content
 from autonoma.llm import LLMConfig
+from autonoma.runs_store import RunRecord
 
 logger = logging.getLogger(__name__)
 
@@ -310,8 +312,15 @@ async def _run_swarm(
     policy: HarnessPolicyContent | None = None,
     preset_id: str | None = None,
     overrides: dict[str, Any] | None = None,
+    resume: RunRecord | None = None,
 ) -> None:
     """Run the swarm for a single session in the background.
+
+    With ``resume`` the run continues a saved one: the project state is
+    loaded from that record and the swarm is restored instead of planned
+    (``AgentSwarm.restore``). Either way the run is registered in
+    ``swarm_runs`` and its state saved at every round boundary, so it can
+    be resumed in turn if this process goes away.
 
     Contract: the caller is responsible for setting ``_current_session_id``
     on the context that runs this coroutine (see the ``start`` command
@@ -330,11 +339,40 @@ async def _run_swarm(
         return
 
     name = goal.lower().replace(" ", "-")[:40]
-    project = ProjectState(name=name, description=goal)
+    start_round = 0
+    if resume is not None:
+        project = ProjectState.from_json(resume.state_json)
+        project.completed = False
+        name = project.name or name
+        start_round = resume.round_number
+    else:
+        project = ProjectState(name=name, description=goal)
     swarm = AgentSwarm(policy=policy, llm_config=llm_config)
 
     session.swarm = swarm
     session.project = project
+
+    owned_room = _rooms.get(session_id)
+    run_id = await runs_store.create_run(
+        owner_user_id=session.owner_user_id,
+        goal=goal,
+        project_name=name,
+        max_rounds=max_rounds,
+        preset_id=preset_id,
+        overrides=overrides,
+        session_id=session_id,
+        short_code=owned_room.short_code if owned_room is not None else "",
+        resumed_from=resume.run_id if resume is not None else None,
+        round_number=start_round,
+        state_json=resume.state_json if resume is not None else "",
+    )
+    session.run_id = run_id
+    if resume is not None and run_id is not None:
+        # The new row carries the state forward; the old one must not be
+        # offered for resume a second time.
+        await runs_store.finish_run(resume.run_id, "superseded")
+    run_status = "finished"
+    returned_normally = False
 
     # Bind the external input router to this swarm so any voice/live
     # chat ingress can inject directly into the run. We rebind on every
@@ -390,6 +428,23 @@ async def _run_swarm(
 
     bus.on("file.created", _on_file_created)
 
+    # ── Durable progress: save the project at every round boundary ──────
+    # ``swarm.round`` for round N fires before N's work starts, so the
+    # project then holds exactly the result of rounds 1..N-1. Saving here
+    # (rather than on a timer) means a crash costs at most the round that
+    # was in flight.
+    async def _on_round_started(**kwargs: Any) -> None:
+        from autonoma.context import current_session_id as _csi
+
+        if _csi.get() != session_id:
+            return
+        completed_round = max(0, int(kwargs.get("round", 1)) - 1)
+        if completed_round <= start_round:
+            return  # nothing new since the state we started from
+        await runs_store.save_progress(run_id, completed_round, project.to_json())
+
+    bus.on("swarm.round", _on_round_started)
+
     # ── Feature 30: Periodic ProjectState checkpoint every 5 rounds ──────
     # Runs as a background task alongside the swarm loop.
     async def _checkpoint_loop() -> None:
@@ -429,13 +484,20 @@ async def _run_swarm(
     state_checkpoint_task = asyncio.create_task(_checkpoint_loop())
 
     try:
-        await swarm.initialize(project)
+        if resume is not None:
+            await swarm.restore(project, start_round)
+        else:
+            await swarm.initialize(project)
 
         for agent_name, agent in swarm.agents.items():
             if not any(a.name == agent_name for a in project.agents):
                 project.agents.append(agent.persona)
 
-        await swarm.run(project, max_rounds=max_rounds)
+        await swarm.run(project, max_rounds=max_rounds, start_round=start_round)
+        returned_normally = True
+        if not project.completed:
+            # Ran out of rounds or budget with work left: resumable.
+            run_status = "stopped"
 
         if project.files:
             workspace = WorkspaceManager()
@@ -444,10 +506,12 @@ async def _run_swarm(
             logger.info(f"[Swarm:{session_id}] Files written to {out}")
 
     except asyncio.CancelledError:
+        run_status = "stopped"
         swarm.stop()
         logger.info(f"[Swarm:{session_id}] Cancelled")
         raise
     except Exception as e:
+        run_status = "failed"
         logger.exception(f"[Swarm:{session_id}] Error: {e}")
         # Send the failure only to the owner — never to other sessions.
         sess = _sessions.get(session_id)
@@ -460,8 +524,23 @@ async def _run_swarm(
         state_checkpoint_task.cancel()
         await reap(state_checkpoint_task, logger, "the state checkpoint task")
 
-        # Un-register the per-run file.created handler.
+        # Un-register the per-run handlers.
         bus.off("file.created", _on_file_created)
+        bus.off("swarm.round", _on_round_started)
+
+        # Close the run's registry row with its final state. A run that
+        # did not end on its own stopped part-way through a round, so the
+        # round counter it resumes from is the last one that completed.
+        try:
+            final_round = swarm._round if returned_normally else max(0, swarm._round - 1)
+            await runs_store.finish_run(
+                run_id,
+                run_status,
+                round_number=max(final_round, start_round),
+                state_json=project.to_json(),
+            )
+        except Exception as run_exc:
+            logger.warning("[runs] could not close run %s: %s", run_id, run_exc)
 
         # ── Feature 12: persist run summary ──────────────────────────────
         try:
@@ -602,6 +681,8 @@ from autonoma._api_startup import (  # noqa: F401 — re-exported
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _register_event_bridge()
+    # Runs still marked ``running`` belong to a process that is gone.
+    await runs_store.mark_interrupted_on_startup()
     await _bootstrap_admin_user()
     await _bootstrap_default_harness_policy()
     _log_startup_summary()
@@ -825,6 +906,186 @@ async def _notify_room_membership(room_id: int) -> None:
     }
     for v in viewers:
         await manager.send_to_ws(v.ws, "room.viewers", payload)
+
+
+async def _load_resumable_run(run_id: str, session: SessionState) -> tuple[RunRecord | None, str]:
+    """Fetch a run for the ``resume`` command, or say why it can't be resumed.
+
+    A run may be resumed by the account that started it, or by an admin.
+    Runs started without an account (API-key or legacy admin-password
+    sessions) have no owner and are admin-only. The same message covers
+    "does not exist" and "not yours" so run ids can't be probed.
+    """
+    not_found = "No resumable run with that id."
+    if not run_id:
+        return None, "run_id is required"
+    record = await runs_store.get_run(run_id)
+    if record is None:
+        return None, not_found
+    is_owner = record.owner_user_id is not None and record.owner_user_id == session.owner_user_id
+    if not (is_owner or session.is_admin):
+        return None, not_found
+    if not record.resumable:
+        return None, f"Run is {record.status} and cannot be resumed."
+    try:
+        from autonoma.models import ProjectState
+
+        if ProjectState.from_json(record.state_json).completed:
+            return None, "Run already completed; nothing to resume."
+    except ValueError:
+        return None, "The saved state of this run is unreadable."
+    return record, ""
+
+
+async def _cmd_start(ws: WebSocket, session: SessionState, msg: dict[str, Any]) -> None:
+    """``start``: plan and run a new swarm for this session's goal."""
+    if session.llm_config is None:
+        await manager.send_to_ws(
+            ws,
+            "auth.required",
+            {
+                "message": "스웜을 시작하려면 먼저 로그인해주세요.",
+            },
+        )
+        return
+
+    goal = msg.get("goal", "").strip()
+    if not goal:
+        await manager.send_to_ws(
+            ws,
+            "error",
+            {
+                "message": "Goal is required",
+            },
+        )
+    elif session.task is not None and not session.task.done():
+        await manager.send_to_ws(
+            ws,
+            "error",
+            {
+                "message": "Swarm is already running in this session",
+            },
+        )
+    else:
+        max_rounds = msg.get("max_rounds", 30)
+
+        # Resolve the harness policy for this run. Users may
+        # pick a preset via ``preset_id`` and layer per-section
+        # overrides on top (overrides REPLACE a whole section,
+        # they don't merge per-field).
+        policy_content, policy_err = await _resolve_start_policy(
+            user_id=None,
+            preset_id=msg.get("preset_id"),
+            overrides=msg.get("overrides"),
+            is_admin=session.is_admin,
+        )
+        if policy_err is not None:
+            await manager.send_to_ws(
+                ws,
+                "error",
+                {
+                    "message": policy_err,
+                },
+            )
+            return
+
+        # Materialize a real room so other viewers can join via
+        # short code. ``room_id == session.session_id`` is
+        # preserved so the existing ContextVar routing keeps
+        # working without a parallel id space.
+        room = _rooms.get(session.session_id)
+        if room is None:
+            room = await _create_room_for(session)
+        # Capture the current context so _run_swarm starts with
+        # our session id set on the ContextVar.
+        ctx = contextvars.copy_context()
+        ctx.run(_current_session_id.set, session.session_id)
+        session.task = asyncio.create_task(
+            _run_swarm(
+                session.session_id,
+                goal,
+                max_rounds,
+                llm_config=session.llm_config,
+                policy=policy_content,
+                preset_id=msg.get("preset_id"),
+                overrides=msg.get("overrides") if isinstance(msg.get("overrides"), dict) else None,
+            ),
+            context=ctx,
+        )
+        await manager.send_to_ws(
+            ws,
+            "swarm.starting",
+            {
+                "goal": goal,
+                "room_code": room.short_code,
+            },
+        )
+
+
+async def _cmd_resume(ws: WebSocket, session: SessionState, msg: dict[str, Any]) -> None:
+    """``resume``: continue a run that was interrupted (process restart),
+    stopped, failed or ran out of rounds, from its last saved round.
+
+    Uses THIS session's credentials: keys are never stored with a run.
+    """
+    if session.llm_config is None:
+        await manager.send_to_ws(
+            ws, "auth.required", {"message": "실행을 이어가려면 먼저 로그인해주세요."}
+        )
+        return
+    if session.task is not None and not session.task.done():
+        await manager.send_to_ws(
+            ws, "error", {"message": "Swarm is already running in this session"}
+        )
+        return
+    record, resume_err = await _load_resumable_run(str(msg.get("run_id") or ""), session)
+    if record is None:
+        await manager.send_to_ws(ws, "error", {"message": resume_err})
+        return
+    try:
+        extra_rounds = max(1, min(int(msg.get("extra_rounds", 10)), 100))
+    except (TypeError, ValueError):
+        extra_rounds = 10
+    max_rounds = max(record.max_rounds, record.round_number + extra_rounds)
+    policy_content, policy_err = await _resolve_start_policy(
+        user_id=None,
+        preset_id=record.preset_id,
+        overrides=record.overrides,
+        is_admin=session.is_admin,
+    )
+    if policy_err is not None:
+        await manager.send_to_ws(ws, "error", {"message": policy_err})
+        return
+    room = _rooms.get(session.session_id)
+    if room is None:
+        # Ask for the run's previous short code so links
+        # shared before the interruption work again.
+        room = await _create_room_for(session, preferred_code=record.short_code)
+    ctx = contextvars.copy_context()
+    ctx.run(_current_session_id.set, session.session_id)
+    session.task = asyncio.create_task(
+        _run_swarm(
+            session.session_id,
+            record.goal,
+            max_rounds,
+            llm_config=session.llm_config,
+            policy=policy_content,
+            preset_id=record.preset_id,
+            overrides=record.overrides,
+            resume=record,
+        ),
+        context=ctx,
+    )
+    await manager.send_to_ws(
+        ws,
+        "swarm.starting",
+        {
+            "goal": record.goal,
+            "room_code": room.short_code,
+            "resumed_from": record.run_id,
+            "from_round": record.round_number,
+        },
+    )
 
 
 @app.websocket("/api/ws")
@@ -1118,89 +1379,10 @@ async def websocket_endpoint(ws: WebSocket) -> None:
 
             # ── start ─────────────────────────────────────────────────
             elif cmd == "start":
-                if session.llm_config is None:
-                    await manager.send_to_ws(
-                        ws,
-                        "auth.required",
-                        {
-                            "message": "스웜을 시작하려면 먼저 로그인해주세요.",
-                        },
-                    )
-                    continue
+                await _cmd_start(ws, session, msg)
 
-                goal = msg.get("goal", "").strip()
-                if not goal:
-                    await manager.send_to_ws(
-                        ws,
-                        "error",
-                        {
-                            "message": "Goal is required",
-                        },
-                    )
-                elif session.task is not None and not session.task.done():
-                    await manager.send_to_ws(
-                        ws,
-                        "error",
-                        {
-                            "message": "Swarm is already running in this session",
-                        },
-                    )
-                else:
-                    max_rounds = msg.get("max_rounds", 30)
-
-                    # Resolve the harness policy for this run. Users may
-                    # pick a preset via ``preset_id`` and layer per-section
-                    # overrides on top (overrides REPLACE a whole section,
-                    # they don't merge per-field).
-                    policy_content, policy_err = await _resolve_start_policy(
-                        user_id=None,
-                        preset_id=msg.get("preset_id"),
-                        overrides=msg.get("overrides"),
-                        is_admin=session.is_admin,
-                    )
-                    if policy_err is not None:
-                        await manager.send_to_ws(
-                            ws,
-                            "error",
-                            {
-                                "message": policy_err,
-                            },
-                        )
-                        continue
-
-                    # Materialize a real room so other viewers can join via
-                    # short code. ``room_id == session.session_id`` is
-                    # preserved so the existing ContextVar routing keeps
-                    # working without a parallel id space.
-                    room = _rooms.get(session.session_id)
-                    if room is None:
-                        room = await _create_room_for(session)
-                    # Capture the current context so _run_swarm starts with
-                    # our session id set on the ContextVar.
-                    ctx = contextvars.copy_context()
-                    ctx.run(_current_session_id.set, session.session_id)
-                    session.task = asyncio.create_task(
-                        _run_swarm(
-                            session.session_id,
-                            goal,
-                            max_rounds,
-                            llm_config=session.llm_config,
-                            policy=policy_content,
-                            preset_id=msg.get("preset_id"),
-                            overrides=msg.get("overrides")
-                            if isinstance(msg.get("overrides"), dict)
-                            else None,
-                        ),
-                        context=ctx,
-                    )
-                    await manager.send_to_ws(
-                        ws,
-                        "swarm.starting",
-                        {
-                            "goal": goal,
-                            "room_code": room.short_code,
-                        },
-                    )
+            elif cmd == "resume":
+                await _cmd_resume(ws, session, msg)
 
             # ── join_room ─────────────────────────────────────────────
             # Other viewers attach to an already-running swarm by short
