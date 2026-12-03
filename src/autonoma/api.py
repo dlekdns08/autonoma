@@ -610,16 +610,10 @@ def _make_handler(event_type: str):
         room_id = owner.room_id
         dead: list[int] = []
         for viewer in _viewers_in_room(room_id):
-            try:
-                await viewer.ws.send_text(message)
-            except Exception as exc:
-                logger.warning(
-                    "[ws] dropping viewer sid=%s in room=%s on event=%s: %s",
-                    viewer.session_id,
-                    room_id,
-                    event_type,
-                    exc,
-                )
+            # Queued, never awaited on the socket: a viewer that stops
+            # reading is dropped by the manager instead of stalling the
+            # swarm task that emitted this event.
+            if not await manager.send_message(viewer.ws, message):
                 dead.append(viewer.session_id)
         for vsid in dead:
             _sessions.pop(vsid, None)

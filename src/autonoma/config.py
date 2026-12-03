@@ -469,6 +469,16 @@ class Settings(BaseSettings):
     # it answers 404. Dev mode stays open for local scraping.
     metrics_token: str = ""
 
+    # ── WebSocket backpressure (see autonoma._api_ws) ──
+    # Messages a single connection may have queued before it is treated
+    # as too slow and disconnected (it resyncs from a snapshot on
+    # reconnect). Token and audio-chunk events arrive in bursts, so this
+    # is sized for seconds of lag, not for a stalled client.
+    ws_send_queue_max: int = 2000
+    # Seconds one message may take to be accepted by the client socket.
+    # 0 disables the timeout.
+    ws_send_timeout_seconds: float = 10.0
+
     # ── Hardening (see autonoma.security) ──
     # Interactive API docs (``/docs``, ``/redoc``, ``/openapi.json``).
     # Unset → on in dev, off in production.

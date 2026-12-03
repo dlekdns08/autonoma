@@ -10,6 +10,13 @@ captures work in flight.
 
 ## [Unreleased]
 
+### Fixed
+- A slow or stalled WebSocket viewer no longer stalls the swarm: every
+  connection has a bounded outbox drained by its own writer task, and a
+  client that overflows it or blocks a send past the timeout is closed
+  with code 1013 (`AUTONOMA_WS_SEND_QUEUE_MAX`,
+  `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
+
 ### Added
 - MCP `get_run_status` tool: poll a run started with `start_swarm_headless`
   (round, task counts, agent states, list-price cost; run_summary once
