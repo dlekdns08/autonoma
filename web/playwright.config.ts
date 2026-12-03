@@ -13,8 +13,9 @@ import { defineConfig, devices } from "@playwright/test";
  * slow but deterministic enough for the VRM render checks.
  *
  * Snapshot baselines are per-OS (``*-darwin.png`` / ``*-linux.png``):
- * font rasterisation differs. CI runs with ``--update-snapshots=missing``
- * until Linux baselines are committed, and uploads them as an artifact.
+ * font rasterisation differs. CI runs on macOS against the committed
+ * ``*-darwin.png`` set and fails on a missing baseline; re-record with
+ * ``npm run e2e:update`` after an intended UI change.
  */
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 

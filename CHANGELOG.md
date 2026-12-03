@@ -10,6 +10,12 @@ captures work in flight.
 
 ## [Unreleased]
 
+### Changed
+- CI: the README parity check is the structural script and now blocks;
+  Playwright runs strict against the committed macOS baselines instead
+  of writing (and passing) missing ones. `README.ko.md` regains the
+  2026-05 feature-pack section it was missing.
+
 ### Fixed
 - A slow or stalled WebSocket viewer no longer stalls the swarm: every
   connection has a bounded outbox drained by its own writer task, and a
@@ -18,6 +24,9 @@ captures work in flight.
   `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
 
 ### Added
+- Tag-driven releases: `release.yml` publishes a GitHub release from the
+  matching changelog section after `scripts/release_notes.py` verifies
+  the tag against `pyproject.toml` (`docs/releasing.md`).
 - Eval harness gates and history: `--fail-on-crash`, `--min-ci-pass`,
   `--min-completion` (per-variant, exit 1), `--history FILE`, and a
   `summary.json` next to the report. CI runs the stub dry run on every

@@ -39,7 +39,31 @@ HUD 픽셀 맵, 또는 3D VTuber 캐릭터(립싱크·무드·제스처가 실�
 - **네이티브 tool-use 에이전트 프로토콜** — 모든 액션이 strict 툴입니다. Director는 Sonnet 5.5로 계획하고 워커는 Haiku 5.5로 결정하며, append-only 히스토리와 프롬프트 캐싱, 관전자 힌트의 운영자 채널(system 메시지) 전달을 지원합니다.
 - **선택적 TTS** — 자체 호스팅 OmniVoice zero-shot 클로닝 (MPS/CUDA/CPU), 에이전트별 음성 배정 + 예산 상한.
 - **샌드박스 실행** — 에이전트가 쓴 코드는 Anthropic 샌드박스 런타임(`srt`: seatbelt / bubblewrap + 프록시 네트워크 필터, 컨테이너 없음)이 있으면 그 안에서, 없으면 sandbox-exec / bubblewrap 안에서 CPU·시간·메모리 제한과 함께 실행됩니다. 딥 워크 세션의 bash는 Claude Code의 OS 샌드박스와 도메인 허용 목록 아래 돕니다.
+
+### 2026-05 기능 팩
+
+두 번째 옵트인 기능 묶음입니다. 모두 `AUTONOMA_*_ENABLED` 플래그 뒤에 있고
+([`.env.example`](./.env.example) 참고) 기본값은 꺼짐입니다.
+
+- **라이브 공유 & 디렉터리** — `/live`가 공개 룸 목록을 보여 주고, `/share/{code}`는 Open Graph 메타데이터가 붙은 공유용 랜딩 페이지입니다. 호스트가 세션마다 공개 여부를 정합니다.
+- **업적 & 회고록** — XP 해금은 `earned_achievements`에 저장되고, 오래 활동한 캐릭터는 주기적으로 LLM이 저널을 요약한 회고록을 받아 시스템 프롬프트에 압축해 넣습니다.
+- **명예 은퇴 & 유령 카메오** — `retirement_min_runs` × `retirement_min_level`을 넘긴 캐릭터는 은퇴하고, 압축된 회고록이 이후 런에서 라운드당 5% 확률의 꿈 카메오로 등장합니다.
+- **자동 하이라이트 릴** — 서버가 클립으로 남길 만한 순간(보스 처치, 레이드 승리, 후원 급증)을 감지하고, OBS 오버레이가 버퍼에서 실제 MP4를 녹화합니다.
+- **라이브 퀘스트** — 시청자가 라운드 목표 카드를 제안·투표하고, 1위 카드가 한 라운드 동안 스웜 전체 버프로 적용됩니다.
+- **시청자 베팅** — 채널 포인트 방식의 마켓. 결과에 10/50/100을 걸고, 리더보드가 누적 획득량을 추적합니다.
+- **멀티뷰어 커서 + 스티커** — 관전자끼리 무대 위 마우스 궤적을 보고 이모지를 던질 수 있습니다.
+- **절차적 BGM** — Web Audio 신스가 스웜의 무드에 따라 calm/focus/tension 레이어를 크로스페이드하고, 보스 등장과 레이드 팡파르에 원샷 효과음을 냅니다.
+- **페르소나 교배** — 공개된 페르소나 시드 둘을 합쳐 태그가 병합되고 `prompt_style`이 섞인 자식 페르소나를 만듭니다.
+- **목표 추천** — `/api/inspire`가 GitHub URL이나 파일 트리를 읽고 LLM으로 다음 기능 목표 5개를 제안합니다.
+- **수어 지문자** — 사전에 없는 단어를 한글 자모 지문자 포즈 계획으로 바꾸는 폴백입니다.
+- **음성 동의 + 워터마크** — 음성 프로필은 동의 문구를 녹음해야 TTS에 쓸 수 있고, 합성된 오디오에는 LSB 워터마크가 들어갑니다.
+- **VMC/OSC 브리지** — 라이브 모캡 프레임을 OSC UDP로 VRChat / VMC4U에 보냅니다. 브라우저의 `/mocap` 페이지가 외부 3D 수신기용 헤드 트래커가 됩니다.
+- **이상 감지** — 반복, 무드 드리프트, 파일 변동 과다, LLM 오류 급증 규칙이 `session.anomaly` 이벤트를 내고 A/B 비교 리포트에 표시됩니다.
+- **A/B 프리셋 비교** — 끝난 런 둘을 골라(`/admin/ab-compare`) 완료율, 라운드 수, 이상 징후, LLM 비용을 비교합니다.
+- **스웜 대 스웜 코디네이터** — 초대 기반 매치메이킹 + ELO 리더보드. 로컬 인스턴스가 `/api/coordinator/*`에서 코디네이터 엔드포인트를 제공합니다.
 - **MCP 서버** — 공식 `mcp` SDK 기반. 표준 streamable-HTTP 전송을 `/mcp`에서 제공하고(레거시 `POST /mcp/jsonrpc`도 유지) `list_sessions`, `start_swarm_headless`, `get_run_status`(긴 실행을 지금 시작하고 나중에 폴링), `fetch_run_summary`, `fetch_diary`, `fetch_world_events`를 MCP 툴로 노출해 Claude Code / Cursor가 Autonoma를 직접 조종할 수 있습니다. 클라이언트는 `http://<host>:8000/mcp`에 `X-MCP-Token` 헤더(`AUTONOMA_COORDINATOR_TOKEN` 값)를 붙여 접속합니다. 기본 꺼짐; `AUTONOMA_MCP_SERVER_ENABLED`로 활성화.
+- **자동 CI 루프** — 에이전트가 만든 파일을 모두 샌드박스에서 검사합니다(`.py`는 ruff, `.ts/.tsx`는 `tsc`, `.json`은 `json.loads`). 실패하면 수정 태스크로 에이전트의 받은편지함에 돌아갑니다.
+- **OpenTelemetry + Prometheus** — `setup_otel()`이 Claude SDK 자체 요청 스팬까지 포함해 OTLP로 트레이스를 내보내고, `/metrics`가 Prometheus 스크레이프 형식을 제공합니다. `GET /api/billing/summary`는 정가 기준 `swarm.cost` 추정치를 Anthropic의 청구 사용량·비용 리포트와 대조합니다.
 
 ## 빠른 시작
 
