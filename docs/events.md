@@ -67,11 +67,11 @@ list is `src/autonoma/events.py`; payload keys are read from the emit sites.
 | `boss.escaped` | bus | `name` | `agents/swarm.py` |
 | `ghost.appears` | bus | `message` | `agents/swarm.py` |
 | `quest.expired` | bus | `agent`, `quest` | `agents/swarm.py` |
-| `relationship.update` | bus | `description`, `from_agent`, `positive`, `to_agent`, `trust` | `world/__init__.py` |
-| `letter.sent` | bus | `letter_type`, `recipient`, `round`, `sender` | `world/__init__.py` |
-| `trade.completed` | bus | `offered_amount`, `offered_stat`, `receiver`, `requested_amount`, `requested_stat`, `trader` | `world/__init__.py` |
-| `quest.completed` | bus | `agent`, `quest_id`, `round`, `round_number`, `session_id`, `text`, `title`, `xp_reward` | `quests.py`, `world/__init__.py` |
-| `quest.assigned` | bus | `agent`, `quest_id`, `round`, `title` | `world/__init__.py` |
+| `relationship.update` | bus | `description`, `from_agent`, `positive`, `to_agent`, `trust` | `world/relationships.py` |
+| `letter.sent` | bus | `letter_type`, `recipient`, `round`, `sender` | `world/post.py` |
+| `trade.completed` | bus | `offered_amount`, `offered_stat`, `receiver`, `requested_amount`, `requested_stat`, `trader` | `world/economy.py` |
+| `quest.completed` | bus | `agent`, `quest_id`, `round`, `round_number`, `session_id`, `text`, `title`, `xp_reward` | `quests.py`, `world/quest_board.py` |
+| `quest.assigned` | bus | `agent`, `quest_id`, `round`, `title` | `world/quest_board.py` |
 | `human.feedback` | bus | `chat_source`, `discord_channel`, `discord_user`, `origin`, `recipient`, `slack_channel`, `slack_ts`, `slack_user`, `target_agent`, `text`, `username` | `agents/swarm.py`, `routers/bridges.py`, `routers/live.py` |
 | `swarm.diagnostic` | bus | `exit_reason`, `max_rounds`, `rounds`, `task_status_counts`, `unfinished_tasks` | `agents/swarm.py` |
 | `director.hint` | bus | `text`, `viewer` | `api.py` |
@@ -100,7 +100,7 @@ list is `src/autonoma/events.py`; payload keys are read from the emit sites.
 | `message.sent` | bus | `content`, `recipient`, `sender` | `agents/base.py` |
 | `workspace.complete` | bus | `project_dir`, `total_files` | `workspace/manager.py` |
 | `achievement.earned` | bus | `achievement_id`, `agent`, `title` | `agents/swarm.py` |
-| `achievement.tier_complete` | bus | `agent`, `tier`, `tier_achievements` | `world/__init__.py` |
+| `achievement.tier_complete` | bus | `agent`, `tier`, `tier_achievements` | `world/achievements.py` |
 | `quest.proposed` | bus | `quest_id`, `session_id`, `text` | `quests.py` |
 | `quest.activated` | bus | `quest_id`, `round_number`, `session_id`, `text`, `votes` | `quests.py` |
 | `auth.status` | direct | — | — |
