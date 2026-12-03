@@ -26,14 +26,10 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import hmac
-import itertools
 import json
 import logging
-import os
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from fastapi import (
@@ -50,16 +46,13 @@ from autonoma._api_persist import (  # noqa: F401 — re-exported
 )
 from autonoma.auth import (
     SESSION_COOKIE_NAME,
-    hash_password,
     is_guest_user_id,
     read_session_token,
 )
 from autonoma.config import settings
 from autonoma.context import current_session_id as _current_session_id
 from autonoma.db.users import (
-    create_user,
     get_user_by_id,
-    get_user_by_username,
 )
 from autonoma.errors import install_exception_counter, reap
 from autonoma.event_bus import bus
@@ -74,346 +67,37 @@ logger = logging.getLogger(__name__)
 # on every round shows up on /metrics instead of only in the log.
 install_exception_counter()
 
-# ── Per-session state ────────────────────────────────────────────────────
-# Each WebSocket connection owns its own swarm/project/task so that
-# concurrent users don't share state or see each other's events.
-# The session id we hand out to clients is the integer id of the
-# WebSocket object; it is unique for the lifetime of the connection.
-
-
-@dataclass
-class SessionState:
-    """A single WebSocket subscriber.
-
-    A session is a *viewer*. The actual swarm state — the agents, the
-    map, the project — lives on the ``RoomState`` referenced by
-    ``room_id``. ``llm_config`` is per-viewer because providers/keys are
-    a viewer-level concern (each viewer may bring their own).
-
-    The ``swarm`` / ``project`` / ``task`` attributes are read-through
-    properties that proxy to the session's room when one exists.
-    """
-
-    ws: WebSocket
-    session_id: int
-    llm_config: LLMConfig | None = None
-    # True when this WS authenticated via the admin password path (or
-    # an admin cookie, once wired). Governs which harness policy
-    # knobs the session is allowed to flip at start time — see
-    # ``_resolve_start_policy``'s ``is_admin`` parameter.
-    is_admin: bool = False
-    # Defaults to a "private room of one" with id == session_id; updated
-    # when the session creates a real room (via ``start``) or joins one
-    # via short code. Always non-None so handlers can rely on it.
-    room_id: int = 0
-    # Display name for chat. Defaults to a friendly anonymous handle until
-    # the viewer sets one via the ``set_name`` command.
-    display_name: str = ""
-    # Set when this session authenticates via HTTP cookie. File/artifact
-    # endpoints check this to reject cross-user access. None means either
-    # a legacy admin-password session or a user-provided-API-key session
-    # (both only expose the owner's own session_id to their browser).
-    owner_user_id: str | None = None
-    # Per-connection brute-force guard for the legacy admin-password
-    # auth path. Locks the connection out after too many failures within
-    # the window so a hostile client can't enumerate passwords on a
-    # single WS.
-    failed_auth_attempts: int = 0
-    last_failed_auth_at: float = 0.0
-    # Same shape but for ``join_room`` short-code probes — without this
-    # an attacker can enumerate live rooms by spamming codes on a
-    # single WS. Same per-connection scope as the admin guard above.
-    failed_join_attempts: int = 0
-    last_failed_join_at: float = 0.0
-    # Last-fired-at timestamp for the viewer chat-command bridge
-    # (``!cheer`` / ``!cookie`` / ``!boo``). Tracked here so the throttle
-    # is per-WS — viewers can't dodge it by reconnecting unless they
-    # actually drop their socket, which is the right trade-off for an
-    # in-memory MVP guard. Reset to 0.0 implicitly on connect.
-    last_viewer_command_at: float = 0.0
-    # Last-fired-at timestamp for the director-hint command. Separate
-    # window from chat commands because hints reach an LLM prompt and
-    # warrant a slower cadence (see ``_DIRECTOR_HINT_THROTTLE_SECONDS``).
-    last_director_hint_at: float = 0.0
-
-    # ── Compatibility shims (read-through to the room) ──
-    @property
-    def swarm(self) -> Any:
-        room = _rooms.get(self.room_id)
-        return room.swarm if room else None
-
-    @swarm.setter
-    def swarm(self, value: Any) -> None:
-        room = _rooms.get(self.room_id)
-        if room is not None:
-            room.swarm = value
-
-    @property
-    def project(self) -> Any:
-        room = _rooms.get(self.room_id)
-        return room.project if room else None
-
-    @project.setter
-    def project(self, value: Any) -> None:
-        room = _rooms.get(self.room_id)
-        if room is not None:
-            room.project = value
-
-    @property
-    def task(self) -> asyncio.Task | None:
-        room = _rooms.get(self.room_id)
-        return room.task if room else None
-
-    @task.setter
-    def task(self, value: asyncio.Task | None) -> None:
-        room = _rooms.get(self.room_id)
-        if room is not None:
-            room.task = value
-
-
-@dataclass
-class RoomState:
-    """A live swarm scene shared by one or more viewers (sessions).
-
-    A room is created when a session calls ``start``. The creator is the
-    *owner* — only they can stop / reset the run. Other viewers join via
-    short code; they can chat and watch but can't drive the swarm.
-
-    The room id mirrors the owner's session id for the room's lifetime.
-    Reusing the int avoids a parallel id space and means existing
-    bus-routing code continues to work unchanged.
-    """
-
-    room_id: int
-    owner_session_id: int
-    short_code: str
-    swarm: Any = None
-    project: Any = None
-    task: asyncio.Task | None = None
-    # ── live-share fields (2026-05) ────────────────────────────────────
-    # Off by default. Hosts opt-in via POST /api/live-share/visibility,
-    # which sets ``is_public=True`` and announces the room on the
-    # ``/live`` directory page. Title and description are operator-set
-    # so the directory card can advertise more than the goal text.
-    is_public: bool = False
-    public_title: str = ""
-    public_description: str = ""
-    started_at: float = 0.0  # time.time() when the room went live
-
-
-_sessions: dict[int, SessionState] = {}
-
-
-# Expose ``session_id → owner_user_id`` to modules that can't import
-# ``api`` directly (cutscenes, scheduler). Registered once at module
-# load; the resolver closes over the live ``_sessions`` dict so it
-# always sees current state.
-def _resolve_session_owner(session_id: int) -> str | None:
-    sess = _sessions.get(session_id)
-    return sess.owner_user_id if sess is not None else None
-
-
+from autonoma._api_state import (  # noqa: F401 — re-exported
+    RoomState,
+    SessionState,
+    _create_room_for,
+    _generate_short_code,
+    _get_rooms_lock,
+    _next_session_id,
+    _resolve_session_owner,
+    _rooms,
+    _rooms_lock,
+    _sessions,
+    _short_codes,
+    _viewers_in_room,
+)
 from autonoma.context import set_session_owner_resolver as _install_owner_resolver  # noqa: E402
 
 _install_owner_resolver(_resolve_session_owner)
 
-
-# ── Headless WebSocket stub ──────────────────────────────────────────
-#
-# Cron-triggered runs and other backend-only swarm spawns don't have a
-# browser on the other end. ``_run_swarm`` is heavily coupled to the
-# WebSocket-backed ``SessionState`` though, so the cheapest way to
-# reuse the existing run loop (with checkpoints, run-summary writes,
-# observability bookkeeping intact) is to feed it a stub that
-# satisfies the WebSocket protocol but drops every outbound message.
-#
-# IMPORTANT: this is a *write-only* sink. Any inbound-receive code that
-# tries to await ``receive_text`` on it will hang forever — but the
-# headless launcher never goes near the inbound loop, so that path is
-# never exercised.
-
-# Headless runner symbols (``_HeadlessWebSocket``, ``_next_headless_session_id``,
-# ``_run_swarm_headless``, ``_on_schedule_fire_requested``) live in
-# ``autonoma._api_headless`` — re-exported below near where they're used.
-_rooms: dict[int, RoomState] = {}
-# Lookup by short code (uppercase A-Z + 2-9 — no I/O/0/1 to avoid
-# misreads when someone reads it aloud).
-_short_codes: dict[str, int] = {}
-
-# Guards mutations to ``_rooms`` and ``_short_codes``. Room
-# creation/destruction interleaves with HTTP handlers that read these
-# maps, and the disconnect-cleanup path touches both: without the lock a
-# concurrent ``_create_room`` and a viewer disconnect can both update
-# ``_short_codes`` and leave a stale code pointing at a torn-down room
-# id (observed once in dev as a 404 on a freshly issued code).
-_rooms_lock: asyncio.Lock | None = None
-
-
-def _get_rooms_lock() -> asyncio.Lock:
-    """Lazy singleton — see ``_TASKS_LOCK_SINGLETON`` in agents.base for
-    the same pattern. Keeps the module importable before the event loop
-    exists (tests, CLI commands)."""
-    global _rooms_lock
-    if _rooms_lock is None:
-        _rooms_lock = asyncio.Lock()
-    return _rooms_lock
-
-
-# Monotonic session-id source. ``id(ws)`` was the previous source and
-# could alias across connections once the WebSocket object was GC'd and
-# its memory slot reused, letting a fresh connection inherit a stale
-# session's room/file state. ``itertools.count`` is atomic in CPython and
-# the counter survives for the lifetime of the process.
-_next_session_id: itertools.count[int] = itertools.count(1)
-
-# Legacy admin-password brute-force guardrails. Per-connection (not per
-# IP) because that's the scope we can enforce from inside the WS loop;
-# hostile clients opening many WS connections are a separate concern
-# that belongs on the reverse proxy.
-_ADMIN_AUTH_MAX_ATTEMPTS = 5
-_ADMIN_AUTH_WINDOW_SECONDS = 60.0
-
-# Room-code probe guardrails. 6-character short codes are 34^6 ≈ 1.5 B
-# combinations so brute-force is infeasible, but a determined probe
-# could still enumerate every live room over time. Match the admin
-# auth limits — 5 failures per minute per WS — to keep the surface
-# area uniform.
-_JOIN_ROOM_MAX_ATTEMPTS = 5
-_JOIN_ROOM_WINDOW_SECONDS = 60.0
-
-# Chat-command bridge (``!cheer`` / ``!cookie`` / ``!boo``) — per-viewer
-# throttle so a single spectator can't spam reactions and drown out the
-# swarm. 4 seconds is short enough to feel responsive (one command per
-# typing cadence) and long enough that an inadvertent double-send drops
-# the second copy. Keyed on session id, which is stable for the lifetime
-# of a WS connection.
-_VIEWER_COMMAND_THROTTLE_SECONDS = 4.0
-_VIEWER_COMMAND_ICONS: dict[str, str] = {
-    "cheer": "✨",
-    "cookie": "🍪",
-    "boo": "👎",
-}
-
-# ── Director-hint guardrails ─────────────────────────────────────────────
-# Viewers can post short suggestions that surface in the Director's next
-# situation report. The text reaches an LLM prompt, so the sanitizer has
-# to be conservative: cap length, kill control chars, and defang JSON /
-# prompt-delimiter tokens that would otherwise let a hostile viewer
-# break out of the "viewer suggestions" section into the system harness.
-# 10 seconds per viewer keeps a single spectator from drowning the
-# situation report on their own — a busy room of 10 viewers can still
-# push ~60 hints/min into the buffer (the deque drops the oldest).
-_DIRECTOR_HINT_MAX_CHARS = 140
-_DIRECTOR_HINT_THROTTLE_SECONDS = 10.0
-_DIRECTOR_HINT_BUFFER_SIZE = 5
-
-
-def _sanitize_director_hint(raw: str) -> str:
-    """Defang a viewer-submitted hint before it reaches the Director's prompt.
-
-    Rules (in order):
-      1. Trim, drop empties.
-      2. Strip ASCII control chars (keep regular text + spaces).
-      3. Collapse internal whitespace runs to a single space so a viewer
-         can't smuggle a multi-line prompt past a single-line UI.
-      4. Replace ``{`` / ``}`` with ``(`` / ``)`` so the hint can't close
-         the JSON/dict syntax the harness prompt uses to frame examples.
-      5. Replace ``==`` runs with ``= =`` so a hint can't forge a new
-         ``== SECTION ==`` header inside the situation report.
-      6. Clamp to ``_DIRECTOR_HINT_MAX_CHARS``.
-
-    Returns "" when the hint is empty after sanitization — the caller
-    treats that as a silent no-op (the throttle counter is left alone so
-    accidentally pressing send on a blank input doesn't lock the viewer
-    out for 10s).
-    """
-    if not raw:
-        return ""
-    cleaned = raw.strip()
-    if not cleaned:
-        return ""
-    # 2: map ASCII whitespace (newlines, tabs, CR, FF, VT) to a plain
-    # space FIRST so the next step preserves word boundaries when the
-    # control char dies. Without this, ``"foo\nbar"`` collapses into
-    # ``"foobar"``, which is uglier and slightly easier to weaponise
-    # (smuggling adjacent tokens through a single-line UI).
-    cleaned = "".join(" " if ch in "\n\r\t\v\f" else ch for ch in cleaned)
-    # 3: drop the remaining non-printable / control chars, then collapse
-    # whitespace runs to a single space.
-    cleaned = "".join(ch for ch in cleaned if ch.isprintable() or ch == " ")
-    cleaned = " ".join(cleaned.split())
-    if not cleaned:
-        return ""
-    # 4 + 5: defang section delimiters.
-    cleaned = cleaned.replace("{", "(").replace("}", ")")
-    while "==" in cleaned:
-        cleaned = cleaned.replace("==", "= =")
-    return cleaned[:_DIRECTOR_HINT_MAX_CHARS]
-
-
-async def _handle_viewer_command(
-    text: str,
-    *,
-    session_id: int,
-    room_id: int,
-    last_command_at: float,
-    now: float | None = None,
-) -> tuple[bool, float]:
-    """Parse and dispatch a ``!verb target`` chat-command bridge line.
-
-    Pure-ish helper extracted from the WS chat handler so the parser /
-    throttle / emit fan-out can be unit-tested without driving a full
-    WebSocket lifecycle. Returns ``(emitted, new_last_command_at)``:
-
-    * ``emitted`` is True only when an ``agent.emote`` actually fired
-      (known verb, known agent in the room's live swarm, and the
-      throttle window has elapsed since the previous successful
-      command).
-    * ``new_last_command_at`` is the timestamp the caller should write
-      back to ``session.last_viewer_command_at``; unchanged when nothing
-      emitted, set to ``now`` when an emit went through.
-
-    Unknown verbs / missing target / no live swarm / unknown agent
-    name are all silently no-ops (the chat fan-out already broadcast
-    the raw text as ``viewer.chat`` upstream).
-    """
-    if not text or not text.startswith("!"):
-        return False, last_command_at
-    body = text[1:].strip()
-    parts = body.split(maxsplit=1)
-    verb = parts[0].lower() if parts else ""
-    target_name = parts[1].strip() if len(parts) > 1 else ""
-    icon = _VIEWER_COMMAND_ICONS.get(verb)
-    if icon is None or not target_name:
-        return False, last_command_at
-
-    room = _rooms.get(room_id)
-    swarm = room.swarm if room is not None else None
-    if swarm is None:
-        return False, last_command_at
-    try:
-        agents_map = swarm.agents
-    except AttributeError:
-        return False, last_command_at
-    if target_name not in agents_map:
-        return False, last_command_at
-
-    fire_at = time.time() if now is None else now
-    if (fire_at - last_command_at) < _VIEWER_COMMAND_THROTTLE_SECONDS:
-        # Throttled — chat line still surfaced upstream, but no emote.
-        return False, last_command_at
-
-    token = _current_session_id.set(session_id)
-    try:
-        await bus.emit(
-            "agent.emote",
-            agent=target_name,
-            icon=icon,
-            ttl_ms=2500,
-        )
-    finally:
-        _current_session_id.reset(token)
-    return True, fire_at
+from autonoma._api_viewer import (  # noqa: F401 — re-exported
+    _ADMIN_AUTH_MAX_ATTEMPTS,
+    _ADMIN_AUTH_WINDOW_SECONDS,
+    _DIRECTOR_HINT_BUFFER_SIZE,
+    _DIRECTOR_HINT_MAX_CHARS,
+    _DIRECTOR_HINT_THROTTLE_SECONDS,
+    _JOIN_ROOM_MAX_ATTEMPTS,
+    _JOIN_ROOM_WINDOW_SECONDS,
+    _VIEWER_COMMAND_ICONS,
+    _VIEWER_COMMAND_THROTTLE_SECONDS,
+    _handle_viewer_command,
+    _sanitize_director_hint,
+)
 
 
 def _build_admin_llm_config() -> LLMConfig | None:
@@ -901,286 +585,18 @@ def _start_checkpoint_task(
     return asyncio.create_task(_emit_loop())
 
 
-# ── Swarm State Snapshot ──────────────────────────────────────────────────
-
-# Per-session snapshot coalescing: tracks in-flight snapshot tasks so
-# rapid get_snapshot requests don't pile up. Only one snapshot computes
-# at a time per session; subsequent requests reuse the same future.
-_snapshot_tasks: dict[int, asyncio.Task[dict[str, Any]]] = {}
-
-
-async def _get_snapshot_coalesced(session_id: int) -> dict[str, Any]:
-    """Return snapshot, coalescing concurrent requests into one computation."""
-    existing = _snapshot_tasks.get(session_id)
-    if existing is not None and not existing.done():
-        return await existing
-
-    async def _compute() -> dict[str, Any]:
-        try:
-            return await asyncio.get_event_loop().run_in_executor(None, _get_snapshot, session_id)
-        finally:
-            _snapshot_tasks.pop(session_id, None)
-
-    task = asyncio.create_task(_compute())
-    _snapshot_tasks[session_id] = task
-    return await task
-
-
-def _get_snapshot(session_id: int | None) -> dict[str, Any]:
-    """Build the current swarm snapshot for a single session."""
-    try:
-        session = _sessions.get(session_id) if session_id is not None else None
-        if session is None or session.swarm is None or session.project is None:
-            return {"status": "idle"}
-
-        swarm = session.swarm
-        project = session.project
-
-        agents = []
-        for name, agent in swarm.agents.items():
-            agent_data: dict[str, Any] = {
-                "name": name,
-                "emoji": agent.persona.emoji,
-                "role": agent.persona.role,
-                "color": agent.persona.color,
-                "position": {"x": agent.position.x, "y": agent.position.y},
-                "state": agent.state.value,
-                "mood": agent.mood.value if hasattr(agent, "mood") else "focused",
-                "level": agent.stats.level if hasattr(agent, "stats") else 1,
-                "xp": agent.stats.xp if hasattr(agent, "stats") else 0,
-                "xp_to_next": agent.stats.xp_to_next_level if hasattr(agent, "stats") else 50,
-            }
-            if hasattr(agent, "bones") and agent.bones:
-                evolved_sp, evolved_ej = agent.bones.get_evolved_form(
-                    agent.stats.level if hasattr(agent, "stats") else 1
-                )
-                agent_data["species"] = evolved_sp
-                agent_data["species_emoji"] = evolved_ej
-                agent_data["rarity"] = agent.bones.rarity
-                agent_data["catchphrase"] = agent.bones.catchphrase
-                agent_data["traits"] = [t.value for t in agent.bones.traits]
-                agent_data["stats"] = agent.bones.stats
-            if hasattr(agent, "speech") and agent.speech:
-                agent_data["speech"] = agent.speech.text
-            agents.append(agent_data)
-
-        tasks = [
-            {
-                "id": t.id,
-                "title": t.title,
-                "status": t.status.value,
-                "assigned_to": t.assigned_to or "",
-            }
-            for t in project.tasks
-        ]
-
-        relationships = []
-        if hasattr(swarm, "relationships"):
-            for (a, b), rel in swarm.relationships._graph.items():
-                if rel.familiarity > 0:
-                    relationships.append(
-                        {
-                            "from": a,
-                            "to": b,
-                            "trust": rel.trust,
-                        }
-                    )
-
-        status = "finished" if (not swarm._running and project.final_answer) else "running"
-
-        boss_data: dict[str, Any] | None = None
-        if hasattr(swarm, "boss_arena") and swarm.boss_arena.current_boss:
-            b = swarm.boss_arena.current_boss
-            if b.phase.value in ("appearing", "fighting"):
-                boss_data = {
-                    "name": b.name,
-                    "species": b.species,
-                    "level": b.level,
-                    "hp": b.hp,
-                    "max_hp": b.max_hp,
-                    "x": 52.0,
-                    "y": 54.0,
-                }
-
-        cookies: list[dict[str, Any]] = []
-        if hasattr(swarm, "fortune_jar"):
-            for name, cookie in swarm.fortune_jar.active_fortunes.items():
-                cookies.append(
-                    {
-                        "recipient": name,
-                        "fortune": cookie.fortune,
-                        "bonus_xp": cookie.bonus_xp,
-                    }
-                )
-
-        return {
-            "status": status,
-            "project_name": project.name,
-            "goal": project.description,
-            "round": swarm._round,
-            "agents": agents,
-            "tasks": tasks,
-            "files": [
-                {
-                    "path": f.path,
-                    "size": len(f.content),
-                    "description": f.description,
-                    "created_by": f.created_by,
-                }
-                for f in project.files
-            ],
-            "sky": swarm.world_clock.sky_line if hasattr(swarm, "world_clock") else "",
-            "relationships": relationships,
-            "final_answer": project.final_answer,
-            "boss": boss_data,
-            "cookies": cookies,
-        }
-    except Exception as e:
-        logger.warning(f"[WS] snapshot failed: {e}")
-        return {"status": "idle"}
-
-
-async def _bootstrap_admin_user() -> None:
-    """Create the default admin user on startup if conditions are met.
-
-    Fires iff ``settings.admin_password`` is set AND there is no user
-    named ``admin`` in the DB. We intentionally gate on the username
-    (not on "any admin-role user") so an operator who has already
-    created named admin accounts doesn't get a stray ``admin`` row.
-    """
-    from autonoma.db.engine import init_db as _init_db
-
-    if not settings.admin_password:
-        return
-    # Make sure the users table exists before we query.
-    await _init_db()
-    existing = await get_user_by_username("admin")
-    if existing is not None:
-        return
-    try:
-        await create_user(
-            username="admin",
-            password_hash=hash_password(settings.admin_password),
-            role="admin",
-            status="active",
-        )
-        logger.info("[auth] bootstrap admin user created from AUTONOMA_ADMIN_PASSWORD")
-    except Exception as exc:
-        # Don't take the whole app down if somebody raced us.
-        logger.warning("[auth] bootstrap admin user create failed: %s", exc)
-
-
-async def _bootstrap_default_harness_policy() -> None:
-    """Seed the system-default harness preset on startup.
-
-    Idempotent — ``ensure_default_policy`` checks for an existing default
-    before inserting, so this is safe on every boot.
-    """
-    from autonoma.db.harness_policies import ensure_default_policy
-
-    try:
-        await ensure_default_policy()
-        logger.info("[harness] default policy ensured")
-    except Exception as exc:
-        # Non-fatal: a missing default preset is recoverable at first use.
-        logger.warning("[harness] default policy bootstrap failed: %s", exc)
-
-
-def _log_startup_summary() -> None:
-    """One-line bootstrap summary. Makes "why is auth misbehaving" take
-    ten seconds to diagnose instead of ten minutes.
-    """
-    logger.info(
-        "[startup] admin_bootstrap=%s session_secret=%s cookie_samesite=%s provider=%s",
-        "configured" if settings.admin_password else "skipped",
-        "configured" if settings.session_secret else "ephemeral",
-        _cookie_samesite(),
-        settings.provider,
-    )
-    # 2026-05 feature pack — surface which optional surfaces are on so
-    # operators can sanity-check from the very first log line. Each is
-    # a one-tag "feature=on/off" entry rather than a paragraph so the
-    # log stays scannable.
-    logger.info(
-        "[startup:2026-05] mcp=%s vmc=%s otel=%s prom=%s betting=%s "
-        "anomaly=%s ci_loop=%s retirement=%s highlights=%s inspire=%s "
-        "memoir_every=%s",
-        "on" if settings.mcp_server_enabled else "off",
-        "on" if settings.vmc_bridge_enabled else "off",
-        "on" if settings.otel_endpoint else "off",
-        "on" if settings.prometheus_metrics_enabled else "off",
-        "on" if settings.viewer_betting_enabled else "off",
-        "on" if settings.anomaly_detection_enabled else "off",
-        "on" if settings.ci_loop_enabled else "off",
-        "on" if settings.retirement_enabled else "off",
-        "on" if settings.highlights_enabled else "off",
-        "on" if settings.inspire_enabled else "off",
-        settings.memoir_compact_every_rounds or "off",
-    )
-    from autonoma.config_meta import enabled_features, unknown_env_names
-
-    logger.info("[startup] enabled switches: %s", ", ".join(enabled_features(settings)) or "none")
-    unknown = unknown_env_names(os.environ, Path(".env"))
-    if unknown:
-        # ``Settings`` ignores extras, so a misspelt flag is otherwise
-        # dropped silently and the feature just stays at its default.
-        logger.warning(
-            "[startup] %d AUTONOMA_* variable(s) match no setting and are ignored: %s "
-            "(see docs/configuration.md)",
-            len(unknown),
-            ", ".join(unknown),
-        )
-
-
-async def _warmup_omnivoice() -> None:
-    """Kick off the configured TTS model load at startup.
-
-    Multi-GB models otherwise pay the first-request 30–60 s cold-load
-    cost in front of nginx's default 60 s read timeout, which surfaces
-    as a 504 to the user. Gated on ``settings.tts_provider`` so a
-    TTS-disabled deploy avoids the resident-memory cost.
-
-    Renamed-but-not-renamed: the function is still ``_warmup_omnivoice``
-    so the existing ``lifespan`` callsite doesn't churn, but it now
-    dispatches by provider so VibeVoice gets the same treatment.
-    """
-    provider = settings.tts_provider
-    if provider == "omnivoice":
-        try:
-            from autonoma.tts_omnivoice import warmup_shared_client
-        except ImportError:
-            return
-        await warmup_shared_client()
-    elif provider == "omnivoice-mlx":
-        try:
-            from autonoma.tts_omnivoice_mlx import warmup_shared_client
-        except ImportError:
-            return
-        await warmup_shared_client()
-    elif provider == "vibevoice":
-        try:
-            from autonoma.tts_vibevoice import warmup_shared_client
-        except ImportError:
-            return
-        await warmup_shared_client()
-
-
-async def _warmup_asr() -> None:
-    """Kick off Cohere ASR model load in the background at startup.
-
-    Same rationale as ``_warmup_omnivoice``: the first push-to-talk
-    otherwise pays HuggingFace download (multi-GB on a cold cache) and
-    model load — together easily over a minute. Gated on
-    ``settings.voice_asr_provider`` so ASR-disabled deploys skip both
-    the bandwidth and resident memory cost.
-    """
-    if getattr(settings, "voice_asr_provider", "cohere") == "none":
-        return
-    try:
-        from autonoma.voice.asr import warmup_asr_provider
-    except ImportError:
-        return
-    await warmup_asr_provider()
+from autonoma._api_snapshot import (  # noqa: F401 — re-exported
+    _get_snapshot,
+    _get_snapshot_coalesced,
+    _snapshot_tasks,
+)
+from autonoma._api_startup import (  # noqa: F401 — re-exported
+    _bootstrap_admin_user,
+    _bootstrap_default_harness_policy,
+    _log_startup_summary,
+    _warmup_asr,
+    _warmup_omnivoice,
+)
 
 
 @asynccontextmanager
@@ -1393,66 +809,6 @@ async def _cancel_session_task(session: SessionState) -> None:
         session.task.cancel()
         await reap(session.task, logger, "the session swarm task")
     session.task = None
-
-
-def _generate_short_code() -> str:
-    """Generate a 6-char alphanumeric short code unique among live rooms.
-
-    Avoids 0/1/I/O so a viewer reading the code aloud doesn't get
-    misheard. Falls through with secrets.choice (cryptographic RNG) so
-    the codes can't be guessed from a sequence.
-    """
-    import secrets
-
-    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-    for _ in range(20):
-        code = "".join(secrets.choice(alphabet) for _ in range(6))
-        if code not in _short_codes:
-            return code
-    # Vanishingly unlikely under normal load — but if it ever fires we
-    # want to know rather than spin forever.
-    raise RuntimeError("could not allocate a unique short code")
-
-
-async def _create_room_for(session: SessionState) -> RoomState:
-    """Create a new room owned by ``session`` and reroute the session
-    into it. Returns the room (also stored in ``_rooms``).
-
-    Holds ``_get_rooms_lock()`` across the short-code allocation and the
-    two-map insert so a concurrent disconnect cleanup can't race with the
-    room becoming visible — see the comment on ``_rooms_lock``.
-    """
-    async with _get_rooms_lock():
-        code = _generate_short_code()
-        room = RoomState(
-            room_id=session.session_id,
-            owner_session_id=session.session_id,
-            short_code=code,
-            started_at=time.time(),
-        )
-        _rooms[room.room_id] = room
-        _short_codes[code] = room.room_id
-        session.room_id = room.room_id
-        return room
-
-
-def _viewers_in_room(room_id: int) -> list[SessionState]:
-    """Return every live session currently bound to ``room_id``.
-
-    Iteration over ``_sessions.values()`` happens without a lock — in
-    CPython the dict iteration is safe (no segfault on concurrent
-    mutation) but the resulting list may include sessions that were
-    removed mid-iteration or miss ones that joined mid-iteration. Both
-    outcomes are acceptable for our use cases: callers either
-    broadcast (a missed viewer just gets the next event) or count for
-    UX (a one-frame stale count is invisible). Adding a lock here was
-    measured to introduce contention on the hot bus-event path with
-    no observable benefit; the snapshot is taken to a list so the
-    iteration is bounded.
-    """
-    # ``list(...)`` snapshots the dict view so subsequent iteration in
-    # callers can't observe later mutations of ``_sessions``.
-    return [s for s in list(_sessions.values()) if s.room_id == room_id]
 
 
 async def _notify_room_membership(room_id: int) -> None:

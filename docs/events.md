@@ -22,7 +22,7 @@ list is `src/autonoma/events.py`; payload keys are read from the emit sites.
 | `agent.speech_audio_chunk` | bus | `agent`, `b64`, `index`, `seq` | `tts_worker.py` |
 | `agent.speech_audio_end` | bus | `agent`, `seq`, `total_bytes` | `tts_worker.py` |
 | `agent.speech_audio_dropped` | bus | `agent`, `reason` | `tts_worker.py` |
-| `agent.emote` | bus | `agent`, `icon`, `ttl_ms` | `agents/base.py`, `agents/swarm.py`, `api.py` |
+| `agent.emote` | bus | `agent`, `icon`, `ttl_ms` | `_api_viewer.py`, `agents/base.py`, `agents/swarm.py` |
 | `agent.state` | bus | `agent`, `mood`, `state` | `agents/base.py` |
 | `agent.mood` | bus | `agent`, `mood` | `agents/base.py`, `agents/swarm.py` |
 | `agent.spawned` | bus | `emoji`, `name`, `requester`, `role` | `agents/swarm.py` |
