@@ -83,6 +83,12 @@ jobs:
             --cov-fail-under=55 \
             -v
 
+      - name: Eval harness dry run
+        # Stub model, no network, no cost. Drives a whole headless swarm
+        # run per goal, so a change that makes runs crash fails here
+        # rather than in the weekly paid eval (eval.yml).
+        run: uv run python -m autonoma.eval --dry-run --fail-on-crash --out "$RUNNER_TEMP/eval-dry"
+
       - name: Coverage summary
         if: always()
         run: |

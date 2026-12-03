@@ -114,7 +114,7 @@ uv run python -m autonoma.eval --suite core \
     --variants baseline,advisor,sonnet-workers --repeats 3 --budget-usd 10
 ```
 
-Runs fixed goals headlessly per variant (model tiers, advisor, decision protocol, Director interventions, deep work), interleaved so a budget stop leaves a fair comparison, and writes `output/eval/<ts>/report.md`: completion, files that parse/lint, $/run, $/task done, rounds, cache hit rate. `--budget-usd` is a hard cap across the whole eval.
+Runs fixed goals headlessly per variant (model tiers, advisor, decision protocol, Director interventions, deep work), interleaved so a budget stop leaves a fair comparison, and writes `output/eval/<ts>/report.md`: completion, files that parse/lint, $/run, $/task done, rounds, cache hit rate. `--budget-usd` is a hard cap across the whole eval. `--fail-on-crash`, `--min-ci-pass` and `--min-completion` turn a run into a gate (exit 1), and `--history FILE` appends one JSON line per variant for tracking over time. CI runs the dry run on every push; `.github/workflows/eval.yml` runs a budget-capped live suite weekly and on demand when the `ANTHROPIC_API_KEY` secret is set.
 
 ### End-to-end & visual tests
 

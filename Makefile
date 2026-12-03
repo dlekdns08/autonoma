@@ -5,7 +5,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install sandbox-runtime lint format fix typecheck test test-fast test-cov \
+.PHONY: help install sandbox-runtime lint format fix typecheck test test-fast test-cov eval-dry \
         web-test web-lint web-typecheck e2e e2e-update ci precommit \
         commit amend hooks
 
@@ -42,6 +42,9 @@ test-fast:  ## Pytest without coverage (~30% faster).
 
 test-cov:  ## Coverage with the CI gate (--cov-fail-under=55).
 	uv run pytest tests/ --cov=src/autonoma --cov-report=term --cov-fail-under=55
+
+eval-dry:  ## Eval harness with the stub model (no cost); fails if a run crashes.
+	uv run python -m autonoma.eval --dry-run --fail-on-crash
 
 # ── Frontend ──────────────────────────────────────────────────────────
 

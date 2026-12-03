@@ -18,6 +18,10 @@ captures work in flight.
   `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
 
 ### Added
+- Eval harness gates and history: `--fail-on-crash`, `--min-ci-pass`,
+  `--min-completion` (per-variant, exit 1), `--history FILE`, and a
+  `summary.json` next to the report. CI runs the stub dry run on every
+  push; `eval.yml` runs a budget-capped live suite weekly / on dispatch.
 - MCP `get_run_status` tool: poll a run started with `start_swarm_headless`
   (round, task counts, agent states, list-price cost; run_summary once
   finished); `list_sessions` carries round and cost.

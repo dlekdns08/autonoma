@@ -89,7 +89,7 @@ uv run python -m autonoma.eval --suite core \
     --variants baseline,advisor,sonnet-workers --repeats 3 --budget-usd 10
 ```
 
-고정 목표를 변형(모델 티어, advisor, 결정 프로토콜, Director 개입, 딥 워크)마다 헤드리스로 돌립니다. 예산이 떨어져도 공정하게 비교되도록 변형을 번갈아 실행하고, `output/eval/<시각>/report.md`에 완료율, 파싱·린트 통과 파일 비율, 실행당·완료 태스크당 비용, 라운드 수, 캐시 적중률을 씁니다. `--budget-usd`는 평가 전체의 하드 상한입니다.
+고정 목표를 변형(모델 티어, advisor, 결정 프로토콜, Director 개입, 딥 워크)마다 헤드리스로 돌립니다. 예산이 떨어져도 공정하게 비교되도록 변형을 번갈아 실행하고, `output/eval/<시각>/report.md`에 완료율, 파싱·린트 통과 파일 비율, 실행당·완료 태스크당 비용, 라운드 수, 캐시 적중률을 씁니다. `--budget-usd`는 평가 전체의 하드 상한입니다. `--fail-on-crash`, `--min-ci-pass`, `--min-completion`을 주면 기준 미달 시 종료 코드 1로 끝나는 게이트가 되고, `--history FILE`은 변형마다 JSON 한 줄을 덧붙여 추이를 남깁니다. CI는 푸시마다 드라이 런을 돌리고, `.github/workflows/eval.yml`은 `ANTHROPIC_API_KEY` 시크릿이 있을 때 예산 상한이 걸린 실제 스위트를 매주 그리고 수동으로 실행합니다.
 
 ### E2E·시각 회귀 테스트
 
