@@ -16,15 +16,15 @@ list is `src/autonoma/events.py`; payload keys are read from the emit sites.
 | `swarm.finished` | bus | `completed`, `epilogue`, `files`, `final_answer`, `graveyard`, `incomplete_reason`, `leaderboard`, `multiverse`, `rounds`, `total_tokens` | `agents/swarm.py` |
 | `session.metadata` | bus | — (+ dynamic) | `api.py` |
 | `session.checkpoint` | bus | — (+ dynamic) | `api.py` |
-| `agent.speech` | bus | `agent`, `mood`, `style`, `text` | `agents/base.py`, `agents/swarm.py`, `routers/vision.py` |
+| `agent.speech` | bus | `agent`, `mood`, `style`, `text` | `agents/base.py`, `agents/swarm_world.py`, `routers/vision.py` |
 | `agent.speech_token` | bus | `agent`, `done`, `partial`, `text`, `token` | `agents/base.py` |
 | `agent.speech_audio_start` | bus | `agent`, `language`, `mime`, `mood`, `seq`, `text`, `voice` | `tts_worker.py` |
 | `agent.speech_audio_chunk` | bus | `agent`, `b64`, `index`, `seq` | `tts_worker.py` |
 | `agent.speech_audio_end` | bus | `agent`, `seq`, `total_bytes` | `tts_worker.py` |
 | `agent.speech_audio_dropped` | bus | `agent`, `reason` | `tts_worker.py` |
-| `agent.emote` | bus | `agent`, `icon`, `ttl_ms` | `_api_viewer.py`, `agents/base.py`, `agents/swarm.py` |
+| `agent.emote` | bus | `agent`, `icon`, `ttl_ms` | `_api_viewer.py`, `agents/base.py`, `agents/swarm_world.py` |
 | `agent.state` | bus | `agent`, `mood`, `state` | `agents/base.py` |
-| `agent.mood` | bus | `agent`, `mood` | `agents/base.py`, `agents/swarm.py` |
+| `agent.mood` | bus | `agent`, `mood` | `agents/base.py`, `agents/swarm_world.py` |
 | `agent.spawned` | bus | `emoji`, `name`, `requester`, `role` | `agents/swarm.py` |
 | `agent.spawn_failed` | bus | `detail`, `name`, `reason`, `requester` | `agents/swarm.py` |
 | `agent.error` | bus | `agent`, `error` | `agents/swarm.py` |
@@ -45,7 +45,7 @@ list is `src/autonoma/events.py`; payload keys are read from the emit sites.
 | `gesture.generated` | bus | `agent`, `clip_ref`, `gesture_name`, `id`, `kind`, `source`, `value` | `gestures/service.py` |
 | `gesture.retired` | bus | `agent`, `id`, `kind`, `value` | `gestures/service.py` |
 | `agent.level_up` | bus | `agent`, `level`, `species` | `agents/base.py` |
-| `agent.dream` | bus | `agent`, `dream`, `dream_type` | `agents/swarm.py` |
+| `agent.dream` | bus | `agent`, `dream`, `dream_type` | `agents/swarm_world.py` |
 | `file.created` | bus | `agent`, `description`, `path`, `size` | `agents/base.py`, `routers/workspace.py` |
 | `task.assigned` | bus | `agent`, `assigned_to`, `task_id`, `title` | `agents/base.py`, `agents/director.py` |
 | `task.started` | bus | `agent`, `task_id` | `agents/base.py` |
@@ -54,18 +54,18 @@ list is `src/autonoma/events.py`; payload keys are read from the emit sites.
 | `review.started` | bus | `agent`, `verdict` | `agents/base.py` |
 | `director.plan_ready` | bus | `agent_count`, `analysis`, `task_count` | `agents/director.py` |
 | `project.completed` | bus | `agent` | `agents/director.py` |
-| `world.event` | bus + direct | `description`, `event_type`, `round`, `title` | `agents/swarm.py`, `api.py` |
+| `world.event` | bus + direct | `description`, `event_type`, `round`, `title` | `agents/swarm_world.py`, `api.py` |
 | `world.clock` | bus | `sky` (+ dynamic) | `agents/swarm.py` |
-| `guild.formed` | bus | `members`, `name`, `round`, `synergy` | `agents/swarm.py` |
-| `campfire.complete` | bus | `round`, `stories` | `agents/swarm.py` |
-| `fortune.given` | bus | `agent`, `fortune` | `agents/swarm.py`, `api.py`, `routers/points.py` |
-| `fortune.fulfilled` | bus | `agent`, `bonus_xp`, `fortune` | `agents/swarm.py` |
-| `fortune.pickup` | bus | `agent`, `bonus_xp`, `condition`, `fortune` | `agents/swarm.py` |
-| `boss.appeared` | bus | `hp`, `level`, `max_hp`, `name`, `species`, `x`, `y` | `agents/swarm.py` |
-| `boss.defeated` | bus | `character_uuids`, `name`, `rarity_boost`, `xp_reward` | `agents/swarm.py`, `custom_achievements.py` |
-| `boss.damage` | bus | `agent`, `damage`, `hp`, `max_hp`, `message` | `agents/swarm.py` |
-| `boss.escaped` | bus | `name` | `agents/swarm.py` |
-| `ghost.appears` | bus | `message` | `agents/swarm.py` |
+| `guild.formed` | bus | `members`, `name`, `round`, `synergy` | `agents/swarm_world.py` |
+| `campfire.complete` | bus | `round`, `stories` | `agents/swarm_world.py` |
+| `fortune.given` | bus | `agent`, `fortune` | `agents/swarm_world.py`, `api.py`, `routers/points.py` |
+| `fortune.fulfilled` | bus | `agent`, `bonus_xp`, `fortune` | `agents/swarm_world.py` |
+| `fortune.pickup` | bus | `agent`, `bonus_xp`, `condition`, `fortune` | `agents/swarm_world.py` |
+| `boss.appeared` | bus | `hp`, `level`, `max_hp`, `name`, `species`, `x`, `y` | `agents/swarm_world.py` |
+| `boss.defeated` | bus | `character_uuids`, `name`, `rarity_boost`, `xp_reward` | `agents/swarm_world.py`, `custom_achievements.py` |
+| `boss.damage` | bus | `agent`, `damage`, `hp`, `max_hp`, `message` | `agents/swarm_world.py` |
+| `boss.escaped` | bus | `name` | `agents/swarm_world.py` |
+| `ghost.appears` | bus | `message` | `agents/swarm_world.py` |
 | `quest.expired` | bus | `agent`, `quest` | `agents/swarm.py` |
 | `relationship.update` | bus | `description`, `from_agent`, `positive`, `to_agent`, `trust` | `world/relationships.py` |
 | `letter.sent` | bus | `letter_type`, `recipient`, `round`, `sender` | `world/post.py` |
@@ -99,7 +99,7 @@ list is `src/autonoma/events.py`; payload keys are read from the emit sites.
 | `director.review_auto_approved` | bus | `count` | `agents/director.py` |
 | `message.sent` | bus | `content`, `recipient`, `sender` | `agents/base.py` |
 | `workspace.complete` | bus | `project_dir`, `total_files` | `workspace/manager.py` |
-| `achievement.earned` | bus | `achievement_id`, `agent`, `title` | `agents/swarm.py` |
+| `achievement.earned` | bus | `achievement_id`, `agent`, `title` | `agents/swarm_world.py` |
 | `achievement.tier_complete` | bus | `agent`, `tier`, `tier_achievements` | `world/achievements.py` |
 | `quest.proposed` | bus | `quest_id`, `session_id`, `text` | `quests.py` |
 | `quest.activated` | bus | `quest_id`, `round_number`, `session_id`, `text`, `votes` | `quests.py` |

@@ -11,6 +11,11 @@ captures work in flight.
 ## [Unreleased]
 
 ### Changed
+- Large modules split without behaviour changes: `autonoma.world` is a
+  facade over ten submodules; `api.py` (2,477 → 1,750 lines) delegates
+  session state, viewer guardrails, snapshots and startup to `_api_*`
+  modules; `agents/swarm.py` (2,389 → 1,452 lines) inherits the world
+  simulation from `agents/swarm_world.py`. Import paths are unchanged.
 - Ignored exceptions are counted: a logging handler on `autonoma.*`
   feeds `autonoma_handled_exceptions_total{module,type,level}` for every
   record that carries an exception, the handlers that used to `pass` go
