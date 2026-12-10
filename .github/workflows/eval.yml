@@ -85,7 +85,7 @@ jobs:
 
       - name: Upload results
         if: always() && steps.key.outputs.present == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: eval-${{ github.run_id }}
           path: eval-out
