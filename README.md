@@ -34,6 +34,8 @@ gestures driven by the agents' actual behavior.
 - **Live VTuber performance** — mood-driven blendshapes, 5-vowel lip-sync, contrapposto weight shift, beat gestures during speech, cross-faded state transitions.
 - **Multi-viewer rooms** — host starts a swarm, others join via a short code and watch in sync.
 - **Pluggable LLM backend** — Anthropic, OpenAI, or any OpenAI-compatible endpoint (vLLM).
+- **Runs survive a restart** — each run's goal, tasks, files, roster and round are saved at every round boundary. After the server restarts, the run shows up in the web UI's resumable-runs panel (labelled 이어할 수 있는 실행) and picks up from its saved tasks and files. Agents re-plan from the task list; their conversation history is not restored.
+- **Slow viewers can't stall the room** — every WebSocket connection has its own bounded send queue; a client that falls too far behind is disconnected (close code 1013) and can reconnect, while everyone else keeps receiving events on time.
 - **Self-authored gestures (opt-in)** — an LLM choreographer composes each character's signature moves from a procedural motion-family DSL; scores are validated against joint limits and velocity caps, stored as mocap clips, played by the stage, and voted on by viewers.
 - **Deep work (opt-in)** — with `AUTONOMA_WORKER_BACKEND=agent_sdk`, a worker that picks up a task delegates the real building to a Claude Agent SDK session in the project workspace; its text and tool calls stream to the stage, and the files it writes become project artifacts.
 - **Native tool-use agent protocol** — each action is a strict tool; the Director plans on Sonnet 5.5 while workers decide on Haiku 5.5, with append-only histories, prompt caching, and spectator hints delivered as operator-channel system messages.
@@ -105,6 +107,8 @@ npm run dev          # http://localhost:3000
 ```
 
 Open the web app and paste your project goal. The Director takes it from there.
+If the server restarted mid-run, the start screen lists the interrupted run in the
+resumable-runs panel (이어할 수 있는 실행); resuming continues from the saved tasks and files.
 
 ### Measuring changes (eval harness)
 
@@ -231,10 +235,11 @@ ignored and named in a startup warning. The most common ones:
 | `AUTONOMA_ADMIN_PASSWORD` | If set, enables server-key admin login in the web UI | — |
 | `AUTONOMA_TTS_ENABLED` / `AUTONOMA_TTS_PROVIDER` | Toggle + backend: `omnivoice` / `none` | `false` / `none` |
 | `AUTONOMA_MAX_AGENTS` | Cap on concurrent agents | `8` |
+| `AUTONOMA_WS_SEND_QUEUE_MAX` / `AUTONOMA_WS_SEND_TIMEOUT_SECONDS` | Per-connection backpressure: events queued for one client before it is dropped, and how long a single send may block | `2000` / `10` |
 | `AUTONOMA_OUTPUT_DIR` | Where agent-created files land | `./output` |
 | `AUTONOMA_DATA_DIR` | SQLite character database location | `./data` |
 
-See [`src/autonoma/config.py`](./src/autonoma/config.py) for the full list.
+See [`docs/configuration.md`](./docs/configuration.md) for the full list.
 
 ## Adding VRM models
 
@@ -325,6 +330,11 @@ error, not a silent no-op.
 - Admin-only harness policies require a cookie-session user with
   `role=admin`. The legacy WS admin-password path also grants
   `is_admin` for the connection's `start` command.
+- Autonoma runs as a single process: live runs and WebSocket rooms are
+  held in memory, so run one API instance per deployment. A restart
+  interrupts live runs; they can be resumed from the web UI.
+- Releases are cut from a version tag — see
+  [`docs/releasing.md`](./docs/releasing.md). Every push to `main` deploys.
 
 ## Docker deployment
 
@@ -341,9 +351,20 @@ for the production deployment.
 ## Tests
 
 ```bash
-uv run pytest tests/ -v
+uv run pytest tests/ -v                      # CI adds a 65% coverage gate
+uv run ruff check src tests && uv run pyright
+cd web && npm test                           # vitest (frontend state reducer and helpers)
 # Structural parity between English and Korean READMEs:
 python scripts/check_readme_drift.py
+```
+
+Two docs and the frontend's event types are generated from the Python
+source, and tests fail when they are stale. After changing a setting or
+an event, regenerate them:
+
+```bash
+uv run python scripts/gen_config_docs.py     # docs/configuration.md
+uv run python scripts/gen_event_types.py     # web/src/lib/generated/events.ts, docs/events.md
 ```
 
 ## License
