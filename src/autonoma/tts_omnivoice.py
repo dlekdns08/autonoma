@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 # Reads from ``AUTONOMA_OMNIVOICE_MODEL_ID`` so the Dockerfile ARG can
 # pin a specific revision at build time without editing the source.
 # Falls back to the upstream default for local dev.
-OMNIVOICE_MODEL_ID = os.environ.get("AUTONOMA_OMNIVOICE_MODEL_ID", "k2-fsa/OmniVoice")
+OMNIVOICE_MODEL_ID = settings.omnivoice_model_id
 OMNIVOICE_SAMPLE_RATE = 24000
 
 

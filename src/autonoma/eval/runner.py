@@ -201,6 +201,20 @@ async def run_eval(
             spent,
         )
     (out_dir / "report.md").write_text(render_report(results, budget_usd, spent), encoding="utf-8")
+    (out_dir / "summary.json").write_text(
+        json.dumps(
+            {
+                "runs": len(results),
+                "scheduled": len(schedule),
+                "spent_usd": round(spent, 6),
+                "budget_usd": budget_usd,
+                "variants": summarize(results),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return results
 
 
@@ -267,6 +281,39 @@ def render_report(results: list[RunResult], budget_usd: float, spent: float) -> 
             "of completion are within run-to-run noise at this sample size.",
         ]
     return "\n".join(lines) + "\n"
+
+
+def check_gates(
+    results: list[RunResult],
+    *,
+    fail_on_crash: bool = False,
+    min_ci_pass: float | None = None,
+    min_completion: float | None = None,
+) -> list[str]:
+    """Return one message per failed gate (empty list = pass).
+
+    Thresholds apply to each variant's mean, so a regression in one
+    variant is not averaged away by the others.
+    """
+    failures: list[str] = []
+    if not results:
+        return ["no runs completed"]
+    for name, m in summarize(results).items():
+        if fail_on_crash and m["crashes"]:
+            failures.append(f"{name}: {int(m['crashes'])} run(s) crashed")
+        if min_ci_pass is not None and m["ci_pass_mean"] < min_ci_pass:
+            failures.append(f"{name}: CI pass {m['ci_pass_mean']:.0%} < {min_ci_pass:.0%}")
+        if min_completion is not None and m["completion_mean"] < min_completion:
+            failures.append(f"{name}: completion {m['completion_mean']:.0%} < {min_completion:.0%}")
+    return failures
+
+
+def append_history(path: Path, results: list[RunResult], meta: dict[str, Any]) -> None:
+    """Append one JSON line per variant to ``path`` so runs can be compared over time."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        for name, m in summarize(results).items():
+            fh.write(json.dumps({**meta, "variant": name, **m}) + "\n")
 
 
 def run_sync(**kwargs: Any) -> list[RunResult]:

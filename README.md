@@ -114,7 +114,7 @@ uv run python -m autonoma.eval --suite core \
     --variants baseline,advisor,sonnet-workers --repeats 3 --budget-usd 10
 ```
 
-Runs fixed goals headlessly per variant (model tiers, advisor, decision protocol, Director interventions, deep work), interleaved so a budget stop leaves a fair comparison, and writes `output/eval/<ts>/report.md`: completion, files that parse/lint, $/run, $/task done, rounds, cache hit rate. `--budget-usd` is a hard cap across the whole eval.
+Runs fixed goals headlessly per variant (model tiers, advisor, decision protocol, Director interventions, deep work), interleaved so a budget stop leaves a fair comparison, and writes `output/eval/<ts>/report.md`: completion, files that parse/lint, $/run, $/task done, rounds, cache hit rate. `--budget-usd` is a hard cap across the whole eval. `--fail-on-crash`, `--min-ci-pass` and `--min-completion` turn a run into a gate (exit 1), and `--history FILE` appends one JSON line per variant for tracking over time. CI runs the dry run on every push; `.github/workflows/eval.yml` runs a budget-capped live suite weekly and on demand when the `ANTHROPIC_API_KEY` secret is set.
 
 ### End-to-end & visual tests
 
@@ -146,20 +146,28 @@ Generated clips still pass the joint-limit / velocity validator; anything the mo
 
 ## Architecture
 
+How a run flows through these pieces, what survives a restart, and the
+conventions that keep server and frontend in step:
+[`docs/architecture.md`](./docs/architecture.md). The WebSocket event
+catalogue is [`docs/events.md`](./docs/events.md).
+
 ```
 src/autonoma/
 ├── cli.py              # Click CLI — build / interactive / demo
-├── api.py              # FastAPI + WebSocket bridge for the web UI
+├── api.py              # FastAPI app + /api/ws endpoint (helpers in _api_*.py)
+├── events.py           # Which events reach browsers (source of the TS types)
+├── runs_store.py       # Durable run registry: resume after a restart
 ├── config.py           # pydantic-settings config (AUTONOMA_* env vars)
 ├── event_bus.py        # Async pub/sub with wildcard subscriptions
 ├── models.py           # Core data models (Persona, Task, Message, ...)
-├── world.py            # Mood enum, room geometry, world state
+├── world/              # Mood, memory, relationships, quests, boss, ... (one module each)
 ├── llm.py              # Provider abstraction (Anthropic / OpenAI / vLLM)
 ├── tts.py, tts_worker.py
 ├── agents/
 │   ├── base.py         # AutonomousAgent — observe→decide→act loop
 │   ├── director.py     # Decomposes goals, spawns specialized agents
-│   └── swarm.py        # Lifecycle, routing, fortune cookies, relationships
+│   ├── swarm.py        # Lifecycle, round loop, spawning, routing, restore
+│   └── swarm_world.py  # World simulation mixin (moods, guilds, boss, quests)
 ├── tui/                # Rich-based animated dashboard
 ├── engine/             # Unified swarm + TUI + workspace runner
 ├── db/                 # SQLite persistent character registry
@@ -179,14 +187,17 @@ web/src/
 │   │   └── vrmCredits.ts       # Typed API over the catalog
 │   └── stage/                  # Backdrops, particles, minimap
 └── hooks/
-    ├── useSwarm.ts             # WebSocket state machine
+    ├── useSwarm.ts             # WebSocket connection, auth, toasts (state: lib/swarmReducer.ts)
     └── useAgentVoice.ts        # Per-agent TTS playback + lip-sync amplitude
 ```
 
 ## Configuration
 
 Settings are loaded from environment variables (`AUTONOMA_*` prefix) or a
-`.env` file next to the process. The most common ones:
+`.env` file next to the process. Every setting, grouped, with its
+default: [`docs/configuration.md`](./docs/configuration.md) (generated
+from `config.py`). An `AUTONOMA_*` variable that matches no setting is
+ignored and named in a startup warning. The most common ones:
 
 | Variable | Purpose | Default |
 | --- | --- | --- |

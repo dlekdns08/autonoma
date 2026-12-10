@@ -114,3 +114,30 @@ async def test_dry_run_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert r.tasks_total == 2 and r.tasks_done >= 1
     assert r.files >= 1 and r.files_ci_ok == r.files
     assert r.cost_usd > 0 and 0 < r.cache_hit_ratio < 1
+
+
+def test_gates_are_per_variant() -> None:
+    rs = [_res("a", 4, 4, 0.10), _res("b", 1, 4, 0.05, ok=False)]
+    assert runner.check_gates(rs) == []
+    assert runner.check_gates(rs, fail_on_crash=True) == ["b: 1 run(s) crashed"]
+    # files_ci_ok=1 of 2 in the fixture → 50% for both variants.
+    assert len(runner.check_gates(rs, min_ci_pass=0.6)) == 2
+    assert runner.check_gates(rs, min_completion=0.5) == ["b: completion 25% < 50%"]
+    assert runner.check_gates([], fail_on_crash=True) == ["no runs completed"]
+
+
+def test_history_appends_one_line_per_variant(tmp_path: Path) -> None:
+    import json
+
+    hist = tmp_path / "nested" / "history.jsonl"
+    rs = [_res("a", 4, 4, 0.10), _res("b", 1, 4, 0.05)]
+    runner.append_history(hist, rs, {"suite": "smoke", "label": "t1"})
+    runner.append_history(hist, rs, {"suite": "smoke", "label": "t2"})
+    rows = [json.loads(line) for line in hist.read_text().splitlines()]
+    assert [(r["label"], r["variant"]) for r in rows] == [
+        ("t1", "a"),
+        ("t1", "b"),
+        ("t2", "a"),
+        ("t2", "b"),
+    ]
+    assert rows[0]["completion_mean"] == pytest.approx(1.0)

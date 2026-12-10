@@ -10,7 +10,80 @@ captures work in flight.
 
 ## [Unreleased]
 
+### Changed
+- Frontend: the swarm view's state transitions are a pure function,
+  `reduceSwarmState` (`web/src/lib/swarmReducer.ts`), with unit tests;
+  `useSwarm` keeps the connection, auth, toasts and voice. The speech
+  request that sat inside the state updater (and so ran twice under
+  React StrictMode) now runs once per event.
+- Large modules split without behaviour changes: `autonoma.world` is a
+  facade over ten submodules; `api.py` (2,477 → 1,750 lines) delegates
+  session state, viewer guardrails, snapshots and startup to `_api_*`
+  modules; `agents/swarm.py` (2,389 → 1,452 lines) inherits the world
+  simulation from `agents/swarm_world.py`. Import paths are unchanged.
+- Ignored exceptions are counted: a logging handler on `autonoma.*`
+  feeds `autonoma_handled_exceptions_total{module,type,level}` for every
+  record that carries an exception, the handlers that used to `pass` go
+  through `autonoma.errors.swallowed` / `reap`, and ruff `S110`/`S112`
+  reject new silent ones. A sandbox policy that cannot add the data dir
+  to `denyRead` now logs a warning instead of nothing.
+- CI: the README parity check is the structural script and now blocks;
+  Playwright runs strict against the committed macOS baselines instead
+  of writing (and passing) missing ones. `README.ko.md` regains the
+  2026-05 feature-pack section it was missing.
+
+### Removed
+- `.env.example` no longer documents `AUTONOMA_COORDINATOR_URL` and
+  `AUTONOMA_PERSISTENT_AGENT_IDENTITIES`; nothing ever read them.
+
+### Fixed
+- Eleven events the frontend already handled were emitted on the bus but
+  never forwarded to browsers, so their toasts and counters never fired:
+  `sandbox.run_started/finished`, `director.plan_failed`,
+  `director.stall_escalated`, `director.review_auto_approved`,
+  `message.sent`, `workspace.complete`, `achievement.earned`,
+  `achievement.tier_complete`, `quest.proposed`, `quest.activated`. The
+  achievement ticker listened for a server-only event and now uses
+  `achievement.earned`. `quest.*` events raised from REST routes go to
+  their session's room instead of a site-wide broadcast.
+- A slow or stalled WebSocket viewer no longer stalls the swarm: every
+  connection has a bounded outbox drained by its own writer task, and a
+  client that overflows it or blocks a send past the timeout is closed
+  with code 1013 (`AUTONOMA_WS_SEND_QUEUE_MAX`,
+  `AUTONOMA_WS_SEND_TIMEOUT_SECONDS`, `autonoma_ws_clients_dropped_total`).
+
 ### Added
+- `docs/architecture.md`: the path of a run, a module map, what state
+  survives a restart, and the conventions for events, settings,
+  migrations and ignored exceptions.
+- Resumable runs. Every run is registered in a new `swarm_runs` table
+  (migration 020) under a durable run id and its project state is saved
+  at each round boundary. Runs left `running` by a dead process are
+  marked `interrupted` at startup; interrupted, stopped, failed and
+  out-of-rounds runs can be continued with the `resume` WebSocket
+  command (`AgentSwarm.restore`: the roster is respawned, finished work
+  kept, in-flight tasks requeued, the round counter continues).
+  `GET /api/runs/resumable` lists them and the idle screen offers an
+  "이어하기" button. A resumed room asks for its previous short code so
+  shared links keep working. API keys are never stored with a run.
+- `autonoma.events` is the single list of events a browser can receive;
+  `scripts/gen_event_types.py` generates `web/src/lib/generated/events.ts`
+  (`ServerEventName`, `ServerEventPayloads`) and `docs/events.md` from it,
+  and the WebSocket message handler is typed with the union. The server
+  answers the client's `ping` with `pong`.
+- `docs/configuration.md`: generated reference of every setting, grouped
+  by the sections in `config.py` (`scripts/gen_config_docs.py`, checked
+  by the test suite). At startup the API lists the enabled switches and
+  warns about `AUTONOMA_*` variables that match no setting.
+- Settings `omnivoice_model_id` and `vibevoice_revision` replace direct
+  environment reads in the TTS backends.
+- Tag-driven releases: `release.yml` publishes a GitHub release from the
+  matching changelog section after `scripts/release_notes.py` verifies
+  the tag against `pyproject.toml` (`docs/releasing.md`).
+- Eval harness gates and history: `--fail-on-crash`, `--min-ci-pass`,
+  `--min-completion` (per-variant, exit 1), `--history FILE`, and a
+  `summary.json` next to the report. CI runs the stub dry run on every
+  push; `eval.yml` runs a budget-capped live suite weekly / on dispatch.
 - MCP `get_run_status` tool: poll a run started with `start_swarm_headless`
   (round, task counts, agent states, list-price cost; run_summary once
   finished); `list_sessions` carries round and cost.

@@ -1,0 +1,93 @@
+name: Eval
+
+# Live eval of the swarm against fixed goal suites. This spends real API
+# money, so it never runs on push or pull_request: only on the weekly
+# schedule and on manual dispatch, always under a hard --budget-usd cap.
+# (The stub-model dry run, which costs nothing, is part of ci.yml.)
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Goal suite
+        default: smoke
+        type: choice
+        options: [smoke, core]
+      variants:
+        description: Comma-separated variant names
+        default: baseline
+      repeats:
+        description: Repeats per goal × variant
+        default: "1"
+      budget_usd:
+        description: Hard cap for the whole eval (USD)
+        default: "2"
+
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: Live eval
+    runs-on: ${{ vars.CI_RUNNER || 'macos-latest' }}
+    timeout-minutes: 60
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      SUITE: ${{ inputs.suite || 'smoke' }}
+      VARIANTS: ${{ inputs.variants || 'baseline' }}
+      REPEATS: ${{ inputs.repeats || '1' }}
+      BUDGET_USD: ${{ inputs.budget_usd || '2' }}
+    steps:
+      - name: Check for an API key
+        id: key
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::notice::ANTHROPIC_API_KEY secret is not set; skipping the live eval."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+
+      - name: Install uv
+        if: steps.key.outputs.present == 'true'
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install Python dependencies
+        if: steps.key.outputs.present == 'true'
+        run: |
+          uv python install 3.12
+          uv sync --dev
+
+      - name: Run eval
+        if: steps.key.outputs.present == 'true'
+        run: |
+          uv run python -m autonoma.eval \
+            --suite "$SUITE" --variants "$VARIANTS" --repeats "$REPEATS" \
+            --budget-usd "$BUDGET_USD" \
+            --out eval-out --history eval-out/history.jsonl \
+            --label "${GITHUB_SHA::7}" --fail-on-crash
+
+      - name: Report
+        if: always() && steps.key.outputs.present == 'true'
+        run: |
+          if [ -f eval-out/report.md ]; then
+            cat eval-out/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload results
+        if: always() && steps.key.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-${{ github.run_id }}
+          path: eval-out
+          retention-days: 90
+          if-no-files-found: ignore

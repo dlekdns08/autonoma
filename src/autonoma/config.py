@@ -254,6 +254,11 @@ class Settings(BaseSettings):
     #   keeps the UI flowing while the model isn't available.
     tts_provider: Literal["omnivoice", "omnivoice-mlx", "vibevoice", "none"] = "none"
 
+    # Hugging Face repo for the torch OmniVoice backend. The Docker
+    # image pre-downloads this id at build time, so changing it at
+    # runtime means a download on first use.
+    omnivoice_model_id: str = "k2-fsa/OmniVoice"
+
     # ── OmniVoice-MLX-specific knobs ──
     # Override the model id for the MLX variant. Empty → falls back
     # to ``mlx-community/OmniVoice-bf16`` declared in
@@ -267,6 +272,10 @@ class Settings(BaseSettings):
     # variant is NOT a drop-in replacement — see the long comment in
     # tts_vibevoice for why; pick a Realtime/streaming fork instead.
     vibevoice_model_id: str = ""
+    # Pin the Hugging Face revision (commit / tag) of the VibeVoice
+    # model for reproducible deploys. Empty → latest. The bare
+    # ``VIBEVOICE_REVISION`` variable is still honoured.
+    vibevoice_revision: str = ""
     # Output sample rate VibeVoice produces. The 1.5B model emits
     # 24 kHz mono; if you swap to a variant with a different rate,
     # set this so the WAV header matches.
@@ -469,6 +478,16 @@ class Settings(BaseSettings):
     # it answers 404. Dev mode stays open for local scraping.
     metrics_token: str = ""
 
+    # ── WebSocket backpressure (see autonoma._api_ws) ──
+    # Messages a single connection may have queued before it is treated
+    # as too slow and disconnected (it resyncs from a snapshot on
+    # reconnect). Token and audio-chunk events arrive in bursts, so this
+    # is sized for seconds of lag, not for a stalled client.
+    ws_send_queue_max: int = 2000
+    # Seconds one message may take to be accepted by the client socket.
+    # 0 disables the timeout.
+    ws_send_timeout_seconds: float = 10.0
+
     # ── Hardening (see autonoma.security) ──
     # Interactive API docs (``/docs``, ``/redoc``, ``/openapi.json``).
     # Unset → on in dev, off in production.
@@ -531,6 +550,8 @@ class Settings(BaseSettings):
             self.anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         if not self.openai_api_key:
             self.openai_api_key = os.environ.get("OPENAI_API_KEY", "")
+        if not self.vibevoice_revision:
+            self.vibevoice_revision = os.environ.get("VIBEVOICE_REVISION", "")
         # Resolve workspace paths to absolute so they don't drift with CWD
         # changes (uvicorn --reload, scheduled tasks, tests using chdir).
         self.output_dir = self.output_dir.expanduser().resolve()

@@ -29,6 +29,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from autonoma.errors import swallowed
+
 logger = logging.getLogger(__name__)
 
 
@@ -245,7 +247,8 @@ def _srt_binary() -> str | None:
         from autonoma.sandbox_runtime import find_srt
 
         return find_srt()
-    except Exception:
+    except Exception as exc:
+        swallowed(logger, "srt lookup (falling back to PATH)", exc)
         return shutil.which("srt")
 
 
@@ -254,7 +257,8 @@ def _configured_backend() -> str:
         from autonoma.config import settings
 
         return str(getattr(settings, "sandbox_backend", "auto") or "auto")
-    except Exception:
+    except Exception as exc:
+        swallowed(logger, "sandbox_backend setting (using auto)", exc, level=logging.WARNING)
         return "auto"
 
 
@@ -514,7 +518,12 @@ class CodeSandbox:
             deny_read.append(os.path.realpath(str(_settings.data_dir)))
             deny_read.append(os.path.join(os.getcwd(), ".env"))
         except Exception:
-            pass
+            # Security-relevant: without these entries sandboxed code can
+            # read the app's own data dir and .env. Never silent.
+            logger.warning(
+                "[sandbox] could not add data_dir/.env to denyRead; policy is weaker",
+                exc_info=True,
+            )
         policy = {
             "filesystem": {
                 "denyRead": deny_read,

@@ -111,7 +111,9 @@ class WorkspaceManager:
         await bus.emit(
             "workspace.complete",
             total_files=len(written),
-            project_dir=str(project_dir),
+            # Folder name only: this event is forwarded to every viewer in
+            # the room, and the absolute path is a server filesystem detail.
+            project_dir=project_dir.name,
         )
         if skipped:
             logger.warning(f"[Workspace] Skipped {len(skipped)} unsafe paths")

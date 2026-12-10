@@ -524,7 +524,7 @@ class AutonomousAgent:
         )
         try:
             self._last_action_result = json.dumps(result, ensure_ascii=False, default=str)[:600]
-        except Exception:
+        except (TypeError, ValueError):  # non-string keys / circular reference
             self._last_action_result = str(result)[:600]
 
         mood_fn = _strategy_lookup("mood.transition_strategy", self.policy.mood.transition_strategy)

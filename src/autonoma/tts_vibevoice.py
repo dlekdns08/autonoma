@@ -398,7 +398,7 @@ class VibeVoiceClient(BaseTTSClient):
             # ``trust_remote_code`` needed because the code lives in
             # the installed package, not the HF repo. Revision pin is
             # still useful when an operator wants reproducibility.
-            revision = os.environ.get("VIBEVOICE_REVISION") or None
+            revision = settings.vibevoice_revision or None
             proc_kwargs: dict[str, Any] = {}
             model_kwargs: dict[str, Any] = {}
             if revision:

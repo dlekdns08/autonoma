@@ -172,7 +172,7 @@ def list_session_agents(session_id: int) -> list[dict[str, str]]:
         return rows
     try:
         items = list(swarm.agents.items())
-    except Exception:
+    except (AttributeError, RuntimeError):  # no roster yet / resized mid-iteration
         return rows
     for name, agent in items:
         if str(name) == "Director":
@@ -231,7 +231,7 @@ def _live_stats_score(swarm: Any, name: str) -> int:
         return 0
     try:
         agent_map = swarm.agents
-    except Exception:
+    except AttributeError:
         return 0
     agent = agent_map.get(name) if hasattr(agent_map, "get") else None
     if agent is None:
@@ -275,7 +275,7 @@ async def _resolve_character_uuids(
     if swarm is not None:
         try:
             agent_map = swarm.agents
-        except Exception:
+        except AttributeError:
             agent_map = None
         if agent_map is not None:
             for n in names:

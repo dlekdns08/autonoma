@@ -41,6 +41,7 @@ from autonoma.auth import (
     require_active_user,
 )
 from autonoma.config import settings as _voice_settings
+from autonoma.errors import swallowed
 from autonoma.event_bus import bus
 from autonoma.mocap import is_known_vrm
 from autonoma.voice import metrics as _asr_metrics
@@ -842,12 +843,12 @@ async def voice_stream(ws: WebSocket) -> None:
     if error_payload is not None:
         try:
             await ws.send_json(error_payload)
-        except Exception:
-            pass
+        except Exception as exc:
+            swallowed(logger, "sending the voice-stream error payload", exc)
         try:
             await ws.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            swallowed(logger, "closing the voice-stream socket", exc)
         return
 
     # ── Final pass: transcribe full buffer, route through ext input ─
@@ -945,8 +946,8 @@ async def voice_stream(ws: WebSocket) -> None:
     finally:
         try:
             await ws.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            swallowed(logger, "closing the voice socket", exc)
 
 
 # ── Voice metrics — feature #8 ───────────────────────────────────────

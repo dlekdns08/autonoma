@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from autonoma.config import settings
+from autonoma.errors import swallowed
 from autonoma.tts_base import BaseTTSClient, TTSError, trim_ref_cache
 
 logger = logging.getLogger(__name__)
@@ -390,8 +391,8 @@ class OmniVoiceMlxClient(BaseTTSClient):
                         if hasattr(audio, "shape"):
                             try:
                                 mx.eval(audio)
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                swallowed(logger, "mx.eval on a TTS chunk", exc)
                             np_chunk = np.array(audio)
                         else:
                             np_chunk = np.asarray(audio, dtype=np.float32)

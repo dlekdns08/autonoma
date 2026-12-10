@@ -50,6 +50,7 @@ from typing import Any
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 from autonoma.auth import SESSION_COOKIE_NAME, read_session_token
+from autonoma.errors import swallowed
 from autonoma.event_bus import bus
 
 logger = logging.getLogger(__name__)
@@ -175,9 +176,9 @@ async def mocap_live(
     if not user_id:
         try:
             await ws.close(code=4401)
-        except Exception:
+        except Exception as exc:
             # Connection may already be torn down — best effort only.
-            pass
+            swallowed(logger, "closing an unauthenticated mocap socket", exc)
         return
 
     vrm_file = (vrm or "").strip()
@@ -323,6 +324,6 @@ async def mocap_live(
             logger.warning("[mocap_live] failed to emit session_ended", exc_info=True)
         try:
             await ws.close()
-        except Exception:
+        except Exception as exc:
             # Already closed by the client — fine.
-            pass
+            swallowed(logger, "closing the mocap socket", exc)
