@@ -34,6 +34,8 @@ HUD 픽셀 맵, 또는 3D VTuber 캐릭터(립싱크·무드·제스처가 실�
 - **라이브 VTuber 퍼포먼스** — 무드 기반 블렌드쉐입, 텍스트 타이밍 기반 5모음 립싱크(한글·가나·라틴), contrapposto 체중 이동, 발화 중 비트 제스처, 크로스페이드 상태 전환.
 - **멀티뷰어 룸** — 호스트가 세션을 시작하고, 짧은 코드로 다른 사람이 참여해 동기화된 화면을 함께 시청.
 - **LLM 백엔드 플러그** — Anthropic, OpenAI, 또는 OpenAI 호환 엔드포인트(vLLM).
+- **재시작해도 이어지는 실행** — 실행의 목표·태스크·파일·출연진·라운드를 라운드가 끝날 때마다 저장합니다. 서버가 재시작되면 그 실행이 *이어할 수 있는 실행*에 나타나고, 저장된 태스크와 파일에서 다시 시작합니다. 에이전트는 태스크 목록을 보고 다시 계획하며, 대화 히스토리는 복원되지 않습니다.
+- **느린 시청자가 방을 멈추지 못함** — WebSocket 연결마다 크기가 제한된 전송 큐를 따로 둡니다. 너무 뒤처진 클라이언트는 연결을 끊고(종료 코드 1013) 다시 접속하게 하며, 나머지 시청자는 이벤트를 제때 받습니다.
 - **자가 생성 제스처 (옵트인)** — LLM 안무가가 절차적 모션 패밀리 DSL로 캐릭터별 시그니처 동작을 작곡합니다. 관절 한계와 속도 상한으로 검증한 뒤 모캡 클립으로 저장해 무대가 재생하고, 시청자가 투표합니다.
 - **딥 워크 (옵트인)** — `AUTONOMA_WORKER_BACKEND=agent_sdk`를 켜면 태스크를 맡은 워커가 실제 구현을 프로젝트 워크스페이스의 Claude Agent SDK 세션에 위임합니다. 세션의 발화와 툴 호출이 무대로 스트리밍되고, 생성된 파일은 프로젝트 산출물이 됩니다.
 - **네이티브 tool-use 에이전트 프로토콜** — 모든 액션이 strict 툴입니다. Director는 Sonnet 5.5로 계획하고 워커는 Haiku 5.5로 결정하며, append-only 히스토리와 프롬프트 캐싱, 관전자 힌트의 운영자 채널(system 메시지) 전달을 지원합니다.
@@ -104,6 +106,8 @@ npm run dev          # http://localhost:3000
 ```
 
 브라우저에서 열고 프로젝트 목표를 붙여넣으면 디렉터가 알아서 굴립니다.
+실행 도중 서버가 재시작됐다면 시작 화면의 *이어할 수 있는 실행*에 중단된 실행이
+나타나며, 이어하기를 누르면 저장된 태스크와 파일에서 계속합니다.
 
 ### 변경 효과 측정 (평가 하네스)
 
@@ -229,10 +233,11 @@ web/src/
 | `AUTONOMA_ADMIN_PASSWORD` | 설정 시 웹 UI에서 서버 키 어드민 로그인 활성화 | — |
 | `AUTONOMA_TTS_ENABLED` / `AUTONOMA_TTS_PROVIDER` | 토글 + 백엔드: `omnivoice` / `none` | `false` / `none` |
 | `AUTONOMA_MAX_AGENTS` | 동시 에이전트 상한 | `8` |
+| `AUTONOMA_WS_SEND_QUEUE_MAX` / `AUTONOMA_WS_SEND_TIMEOUT_SECONDS` | 연결별 백프레셔: 클라이언트 하나에 쌓아 둘 이벤트 수(넘으면 연결 종료)와 전송 한 번이 막힐 수 있는 시간 | `2000` / `10` |
 | `AUTONOMA_OUTPUT_DIR` | 에이전트 생성 파일 출력 경로 | `./output` |
 | `AUTONOMA_DATA_DIR` | SQLite 캐릭터 DB 위치 | `./data` |
 
-전체 목록은 [`src/autonoma/config.py`](./src/autonoma/config.py) 참조.
+전체 목록은 [`docs/configuration.md`](./docs/configuration.md) 참조.
 
 ## VRM 모델 추가
 
@@ -322,6 +327,11 @@ VRM 메타데이터는 JSON 한 파일에 모여 있습니다. 엔트리 추가 
 - 관리자 전용 harness 정책은 `role=admin`인 쿠키 세션 사용자가
   필요합니다. 레거시 WS 관리자 비밀번호 경로도 해당 연결의
   `start` 명령에 한해 `is_admin`을 부여합니다.
+- Autonoma는 단일 프로세스로 동작합니다. 진행 중인 실행과 WebSocket 룸이
+  메모리에 있으므로 배포당 API 인스턴스는 하나만 띄우세요. 재시작하면
+  진행 중인 실행이 중단되며, 웹 UI에서 이어할 수 있습니다.
+- 릴리스는 버전 태그로 만듭니다 — [`docs/releasing.md`](./docs/releasing.md)
+  참고. `main`에 푸시할 때마다 배포됩니다.
 
 ## Docker 배포
 
@@ -337,9 +347,19 @@ docker compose up -d
 ## 테스트
 
 ```bash
-uv run pytest tests/ -v
+uv run pytest tests/ -v                      # CI에서는 커버리지 65% 게이트 추가
+uv run ruff check src tests && uv run pyright
+cd web && npm test                           # vitest (프론트엔드 상태 리듀서와 헬퍼)
 # 영문/한글 README의 구조적 일치 검사:
 python scripts/check_readme_drift.py
+```
+
+문서 두 개와 프론트엔드의 이벤트 타입은 Python 소스에서 생성하며, 오래되면
+테스트가 실패합니다. 설정이나 이벤트를 바꾼 뒤에는 다시 생성하세요:
+
+```bash
+uv run python scripts/gen_config_docs.py     # docs/configuration.md
+uv run python scripts/gen_event_types.py     # web/src/lib/generated/events.ts, docs/events.md
 ```
 
 ## 라이선스
