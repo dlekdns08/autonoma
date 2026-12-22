@@ -36,7 +36,7 @@ tts = [
     "omnivoice>=0.1.4",
     "soundfile>=0.13",
     "numpy>=2.0",
-    "torch>=2.1",
+    "torch>=2.13.0",
     "torchaudio>=2.1",
     # omnivoice imports librosa lazily via lazy_loader but doesn't
     # declare it in its own Requires-Dist, so uv won't pull it in.
